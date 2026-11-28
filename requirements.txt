@@ -25,6 +25,9 @@ pillow==12.3.0
 platformdirs==4.11.8
 pooch==1.9.0
 pyparsing==3.3.2
+PyQt6==6.12.1
+PyQt6-Qt6==6.12.1
+PyQt6_sip==13.13.1
 python-dateutil==2.9.0.post0
 PyYAML==6.0.3
 requests==2.34.2
