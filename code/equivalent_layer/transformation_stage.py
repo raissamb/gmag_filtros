@@ -25,8 +25,10 @@ p_est = estimated physical property vector
 """
 
 import sys
-import numpy as np
 from pathlib import Path
+from typing import Any
+
+import numpy as np
 import pandas as pd
 
 CURRENT_FILE_PATH = Path(__file__).resolve()
@@ -37,28 +39,34 @@ if str(CODE_ROOT) not in sys.path:
 PROJECT_HOME = CODE_ROOT.parent
 DATA_FOLDER = PROJECT_HOME / "data"
 
-import modules.utils as ut
+import modules.constants as ct
 import modules.kernel as kn
+import modules.utils as ut
 
 #--------------------------
 
-# Suffixes
-TRANS_SUFFIXES = {
-    "upward_continuation": "_uc",
-    "downward_continuation": "_dc",
-    "reduction_to_pole": "_rtp",
-    "horizontal_gradient_magnitude": "_hgm",
-}
+TRANS_SUFFIXES = ct.TRANS_SUFFIXES
 
-def get_output_field_name(input_field: str, trans_type: str, params: dict) -> str:
-    if params.get("output_field"):
-        return params["output_field"]
+
+def get_output_field_name(input_field: str, trans_type: str, params: dict[str, Any]) -> str:
+    """Resolves the output column name for a transformation, honoring explicit overrides."""
+    custom_name = params.get("output_field")
+    if isinstance(custom_name, str) and custom_name:
+        return custom_name
+
     base_field = input_field
-    for suffix in ("_transformed", "_uc", "_dc", "_rtp", "_hgm"):
+    known_suffixes = ("_transformed", "_vd2", *TRANS_SUFFIXES.values())
+    for suffix in known_suffixes:
         if base_field.endswith(suffix):
             base_field = base_field[: -len(suffix)]
             break
-    return f"{base_field}{TRANS_SUFFIXES.get(trans_type, '_transformed')}"
+
+    if trans_type == "vertical_derivative":
+        order = int(params.get("order", 1))
+        suffix = TRANS_SUFFIXES["vertical_derivative"] if order == 1 else f"_vd{order}"
+    else:
+        suffix = TRANS_SUFFIXES.get(trans_type, "_transformed")
+    return f"{base_field}{suffix}"
 
 
 def run_transformations(dataset_name: str, trans_config_name: str):
@@ -106,10 +114,10 @@ def run_transformations(dataset_name: str, trans_config_name: str):
     input_path = ut.resolve_dataset_file(DATA_FOLDER / dataset_name, filename)
     df_obs = pd.read_csv(input_path)
     df_obs = df_obs.sort_values(by=["Y", "X"]).reset_index(drop=True)
-    d_obs = df_obs[field].to_numpy()
-    easting = df_obs[easting_col].to_numpy()
-    northing = df_obs[northing_col].to_numpy()
-    upwards = df_obs[upwards_col].to_numpy()
+    d_obs = df_obs[field].to_numpy(dtype=np.float64)
+    easting = df_obs[easting_col].to_numpy(dtype=np.float64)
+    northing = df_obs[northing_col].to_numpy(dtype=np.float64)
+    upwards = df_obs[upwards_col].to_numpy(dtype=np.float64)
 
     # 2. Read the estimated property data from the isolated equivalent layer folder
     es_data_path = DATA_FOLDER / dataset_name / eq_layer_name / f"{data_type}_standard_equivalent_sources_parameters.csv"
@@ -118,8 +126,8 @@ def run_transformations(dataset_name: str, trans_config_name: str):
     N = len(df_sources)
     grid_shape = (int(np.sqrt(N)), int(np.sqrt(N)))
 
-    prisms_layer = df_sources[["West", "East", "South", "North", "Bottom", "Top"]].to_numpy()
-    p_est = df_sources["P_est"].to_numpy()
+    prisms_layer = df_sources[["West", "East", "South", "North", "Bottom", "Top"]].to_numpy(dtype=np.float64)
+    p_est = df_sources["P_est"].to_numpy(dtype=np.float64)
 
     # --- TRANSFORMATION TREE
     
@@ -168,10 +176,104 @@ def run_transformations(dataset_name: str, trans_config_name: str):
         df_export.to_csv(output_file, index=False)
 
         unit = "nT/m" if data_type in ["mag", "magnetic"] else "mGal/m"
-        ut.plot_transformation_results(
+        ut.plot_field_contourf(
             easting.reshape(grid_shape), northing.reshape(grid_shape),
-            d_obs.reshape(grid_shape), d_transformed.reshape(grid_shape),
-            "Horizontal Gradient Magnitude", dirpath / f"{data_type}_{trans_type}.png", unit, show=False
+            d_transformed.reshape(grid_shape),
+            "Horizontal Gradient Magnitude (HGM)",
+            "Easting (m)", "Northing (m)", unit,
+            dirpath / f"{data_type}_{trans_type}.png",
+            levels=21, cmap="jet", show=False
+        )
+
+    ## Vertical Derivative
+    elif trans_type == "vertical_derivative":
+        delta = float(params.get("delta", 1.0))
+        order = int(params.get("order", 1))
+        print(f"\nRunning {trans_type} (order={order}, delta={delta}m)...")
+
+        d_transformed = kn.compute_vertical_derivative_transformation(
+            N=N, easting=easting, northing=northing, upwards=upwards,
+            prisms_layer=prisms_layer, p_est=p_est, data_type=data_type,
+            delta=delta, order=order, incs=incs, decs=decs
+        )
+
+        df_export = df_obs.copy()
+        out_col = get_output_field_name(field, trans_type, params)
+        df_export[out_col] = d_transformed
+
+        output_file = dirpath / f"{data_type}_{trans_type}_order{order}.csv"
+        df_export.to_csv(output_file, index=False)
+
+        base_unit = "nT" if data_type in ["mag", "magnetic"] else "mGal"
+        unit = f"{base_unit}/m" if order == 1 else f"{base_unit}/m²"
+        vabs = float(np.max(np.abs(d_transformed)))
+        vd_levels: np.ndarray | int = np.linspace(-vabs, vabs, 21) if vabs > 0.0 else 21
+        ut.plot_field_contourf(
+            easting.reshape(grid_shape), northing.reshape(grid_shape),
+            d_transformed.reshape(grid_shape),
+            f"Vertical Derivative (Order {order})",
+            "Easting (m)", "Northing (m)", unit,
+            dirpath / f"{data_type}_{trans_type}_order{order}.png",
+            levels=vd_levels, cmap="seismic", show=False
+        )
+
+    ## Analytic Signal Amplitude (ASA)
+    elif trans_type == "analytical_signal":
+        delta = float(params.get("delta", 1.0))
+        print(f"\nRunning {trans_type} (delta={delta}m)...")
+
+        d_transformed = kn.compute_asa_transformation(
+            N=N, easting=easting, northing=northing, upwards=upwards,
+            prisms_layer=prisms_layer, p_est=p_est, data_type=data_type,
+            delta=delta, incs=incs, decs=decs
+        )
+
+        df_export = df_obs.copy()
+        out_col = get_output_field_name(field, trans_type, params)
+        df_export[out_col] = d_transformed
+
+        output_file = dirpath / f"{data_type}_{trans_type}.csv"
+        df_export.to_csv(output_file, index=False)
+
+        unit = "nT/m" if data_type in ["mag", "magnetic"] else "mGal/m"
+        ut.plot_field_contourf(
+            easting.reshape(grid_shape), northing.reshape(grid_shape),
+            d_transformed.reshape(grid_shape),
+            "Analytic Signal Amplitude (ASA)",
+            "Easting (m)", "Northing (m)", unit,
+            dirpath / f"{data_type}_{trans_type}.png",
+            levels=21, cmap="jet", show=False
+        )
+
+    ## Tilt Angle (TDR)
+    elif trans_type == "tilt_angle":
+        delta = float(params.get("delta", 1.0))
+        degrees = bool(params.get("degrees", True))
+        print(f"\nRunning {trans_type} (delta={delta}m, degrees={degrees})...")
+
+        d_transformed = kn.compute_tilt_angle_transformation(
+            N=N, easting=easting, northing=northing, upwards=upwards,
+            prisms_layer=prisms_layer, p_est=p_est, data_type=data_type,
+            delta=delta, degrees=degrees, incs=incs, decs=decs
+        )
+
+        df_export = df_obs.copy()
+        out_col = get_output_field_name(field, trans_type, params)
+        df_export[out_col] = d_transformed
+
+        output_file = dirpath / f"{data_type}_{trans_type}.csv"
+        df_export.to_csv(output_file, index=False)
+
+        unit = "deg" if degrees else "rad"
+        limit = 90.0 if degrees else float(np.pi / 2.0)
+        tilt_levels = np.linspace(-limit, limit, 19)
+        ut.plot_field_contourf(
+            easting.reshape(grid_shape), northing.reshape(grid_shape),
+            d_transformed.reshape(grid_shape),
+            "Tilt Angle (TDR)",
+            "Easting (m)", "Northing (m)", unit,
+            dirpath / f"{data_type}_{trans_type}.png",
+            levels=tilt_levels, cmap="seismic", show=False
         )
 
     ## RTP
@@ -208,4 +310,7 @@ def run_transformations(dataset_name: str, trans_config_name: str):
             d_obs.reshape(grid_shape), d_transformed.reshape(grid_shape),
             "Reduction to Pole", dirpath / f"{data_type}_{trans_type}.png", "nT", show=False
         )
+
+    else:
+        raise ValueError(f"Unsupported transformation_type: '{trans_type}'.")
 
