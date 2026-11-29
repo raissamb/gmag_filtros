@@ -7,6 +7,7 @@ Module containing functions for forward calculation, inversion and transforming 
 import verde as vd
 import harmonica as hm
 import numpy as np
+from numpy.typing import NDArray
 import time
 import scipy.sparse as sp
 import pandas as pd
@@ -502,115 +503,111 @@ def get_magnetization_vector_enu(intensity: float, cosine_dir: np.ndarray):
 
 ### TRANSFORMATIONS HERE
 
-def compute_continuation_transformation(
-    N: int, 
-    easting: np.ndarray, 
-    northing: np.ndarray, 
-    upwards: np.ndarray, 
-    prisms_layer: np.ndarray, 
-    p_est: np.ndarray,
+def _evaluate_layer_field(
+    easting: NDArray[np.float64],
+    northing: NDArray[np.float64],
+    upwards: NDArray[np.float64],
+    prisms_layer: NDArray[np.float64],
+    p_est: NDArray[np.float64],
     data_type: str,
-    dz: float, 
-    incs: Optional[float] = None, 
-    decs: Optional[float] = None
-) -> tuple:
-    """
-    Computes the upward or downward continuation of the field using the equivalent layer.
-    """
-    tracemalloc.start()
-    t0 = time.perf_counter()
-
-    # Calculate the new observation heights
-    new_upwards = upwards + dz
-    
-    print(f"Building Transformation Jacobian for dz={dz}m continuation...")
-    
-    # Reuse your existing Jacobian builders for the new heights
+    incs: float | None = None,
+    decs: float | None = None,
+) -> NDArray[np.float64]:
+    """Evaluates the equivalent layer forward field directly via Harmonica without assembling a dense Jacobian."""
+    obs_coords = (easting, northing, upwards)
     if data_type in ["magnetic", "mag"]:
         if incs is None or decs is None:
-            raise ValueError("Inclination (incs) and declination (decs) must be provided for magnetic data.")
-            
-        # Explicitly cast to float to perfectly satisfy Pylance
-        valid_incs: float = float(incs)
-        valid_decs: float = float(decs)
-            
-        G_trans, _, _ = build_magnetic_jacobian_with_profiling(
-            N, easting, northing, new_upwards, prisms_layer, valid_incs, valid_decs
+            raise ValueError("Inclination and declination must be provided for magnetic data.")
+        valid_incs = float(incs)
+        valid_decs = float(decs)
+        mag_vec = hm.magnetic_angles_to_vec(p_est, valid_incs, valid_decs)
+        b_e, b_n, b_u = hm.prism_magnetic(
+            obs_coords, prisms_layer, magnetization=mag_vec, field="b"
         )
+        field = hm.total_field_anomaly([b_e, b_n, b_u], valid_incs, valid_decs)
     elif data_type in ["gravity", "grav"]:
-        G_trans, _, _ = build_gravity_jacobian_with_profiling(
-            N, easting, northing, new_upwards, prisms_layer
+        field = hm.prism_gravity(
+            obs_coords, prisms_layer, density=p_est, field="g_z"
         )
     else:
         raise ValueError("Invalid data_type for transformation.")
 
-    # Apply the transformation: d_trans = G_trans * p_est
-    d_transformed = G_trans @ p_est
-    
+    return np.asarray(field, dtype=np.float64)
+
+
+def compute_continuation_transformation(
+    N: int,
+    easting: NDArray[np.float64],
+    northing: NDArray[np.float64],
+    upwards: NDArray[np.float64],
+    prisms_layer: NDArray[np.float64],
+    p_est: NDArray[np.float64],
+    data_type: str,
+    dz: float,
+    incs: float | None = None,
+    decs: float | None = None,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Computes the upward or downward continuation of the field directly from the equivalent layer."""
+    tracemalloc.start()
+    t0 = time.perf_counter()
+
+    # Calculate the new observation heights
+    new_upwards = np.asarray(upwards + dz, dtype=np.float64)
+
+    print(f"Computing continuation (dz={dz}m)...")
+
+    d_transformed = _evaluate_layer_field(
+        easting, northing, new_upwards, prisms_layer, p_est, data_type, incs, decs
+    )
+
     t1 = time.perf_counter()
     _, peak_mem = tracemalloc.get_traced_memory()
     tracemalloc.stop()
-    
+
     trans_time = t1 - t0
     peak_ram_mb = peak_mem / (1024 ** 2)
-    
+
     print(f"Transformation Time: {trans_time:.2f} s")
     print(f"Transformation Peak Memory: {peak_ram_mb:.2f} MB")
-    
+
     return d_transformed, new_upwards
 
 
 def compute_rtp_transformation(
-    N: int, 
-    easting: np.ndarray, 
-    northing: np.ndarray, 
-    upwards: np.ndarray, 
-    prisms_layer: np.ndarray, 
-    p_est: np.ndarray,
+    N: int,
+    easting: NDArray[np.float64],
+    northing: NDArray[np.float64],
+    upwards: NDArray[np.float64],
+    prisms_layer: NDArray[np.float64],
+    p_est: NDArray[np.float64],
     data_type: str,
-    inc_new: float, 
-    dec_new: float
-) -> np.ndarray:
-    """
-    Computes the Reduction to the Pole (RTP) or arbitrary directional transformation 
-    using the equivalent layer by recalculating the Jacobian with new angles.
-    
-    Parameters:
-        N, easting, northing, upwards, prisms_layer: Grid and source parameters.
-        p_est (np.ndarray): The recovered equivalent layer magnetization.
-        data_type (str): Must be "magnetic" or "mag".
-        inc_new, dec_new (float): Target geomagnetic angles.
-    
-    Returns:
-        np.ndarray: The RTP transformed data vector (d_transformed).
-
-    """
+    inc_new: float,
+    dec_new: float,
+) -> NDArray[np.float64]:
+    """Computes Reduction to the Pole (RTP) or directional transformation directly from the equivalent layer."""
     if data_type not in ["magnetic", "mag"]:
         raise ValueError("Reduction to the Pole is only applicable to magnetic data.")
-        
+
     tracemalloc.start()
     t0 = time.perf_counter()
 
-    print(f"Building Transformation Jacobian for RTP (Inc={inc_new}, Dec={dec_new})...")
-    
-    # Calculate the Jacobian using the NEW angles, but at the ORIGINAL observation heights
-    G_trans, _, _ = build_magnetic_jacobian_with_profiling(
-        N, easting, northing, upwards, prisms_layer, inc_new, dec_new
+    print(f"Computing RTP (Inc={inc_new}, Dec={dec_new})...")
+
+    # Evaluate the layer with the target angles at the original observation heights
+    d_transformed = _evaluate_layer_field(
+        easting, northing, upwards, prisms_layer, p_est, data_type, inc_new, dec_new
     )
 
-    # Apply the transformation
-    d_transformed = G_trans @ p_est
-    
     t1 = time.perf_counter()
     _, peak_mem = tracemalloc.get_traced_memory()
     tracemalloc.stop()
-    
+
     trans_time = t1 - t0
     peak_ram_mb = peak_mem / (1024 ** 2)
-    
+
     print(f"RTP Transformation Time: {trans_time:.2f} s")
     print(f"RTP Transformation Peak Memory: {peak_ram_mb:.2f} MB")
-    
+
     return d_transformed
 
 
@@ -673,58 +670,95 @@ def compute_layer_ratio(
 
 
 def compute_horizontal_derivatives_transformation(
-    N: int, 
-    easting: np.ndarray, 
-    northing: np.ndarray, 
-    upwards: np.ndarray, 
-    prisms_layer: np.ndarray, 
-    p_est: np.ndarray,
+    N: int,
+    easting: NDArray[np.float64],
+    northing: NDArray[np.float64],
+    upwards: NDArray[np.float64],
+    prisms_layer: NDArray[np.float64],
+    p_est: NDArray[np.float64],
     data_type: str,
     delta: float = 1.0,
-    incs: Optional[float] = None, 
-    decs: Optional[float] = None
-) -> tuple[np.ndarray, np.ndarray]:
+    incs: float | None = None,
+    decs: float | None = None,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     """
-    Computes the horizontal derivatives (dx, dy) of the field using the equivalent layer.
-    Uses central finite differences on the observation coordinates to build the derivative Jacobians.
+    Computes horizontal derivatives (df/dx, df/dy) using central finite differences
+    evaluated directly from the equivalent layer.
+
+    Parameters
+    ----------
+    N : int
+        Number of observation points / equivalent sources.
+    easting, northing, upwards : NDArray[np.float64]
+        1D observation coordinates in meters (ENU system, upwards positive up).
+    prisms_layer : NDArray[np.float64]
+        Prism boundaries of shape (N, 6) as [West, East, South, North, Bottom, Top].
+    p_est : NDArray[np.float64]
+        Estimated equivalent-layer physical property vector (A/m or kg/m^3).
+    data_type : str
+        Field type: "magnetic"/"mag" or "gravity"/"grav".
+    delta : float, optional
+        Finite-difference step in meters (default is 1.0). Must be strictly positive.
+    incs, decs : float | None, optional
+        Geomagnetic inclination and declination in degrees (required for magnetic data).
+
+    Returns
+    -------
+    d_dx, d_dy : tuple[NDArray[np.float64], NDArray[np.float64]]
+        First horizontal derivatives along Easting and Northing (nT/m or mGal/m).
+
+    Notes
+    -----
+    **Batched forward-evaluation optimization:**
+    Because ``p_est`` is already known from the inversion stage, evaluating the
+    derivatives does not require assembling dense ``N x N`` Jacobians. Instead,
+    the four shifted observation coordinate sets—``(x + delta, y, z)``,
+    ``(x - delta, y, z)``, ``(x, y + delta, z)``, and ``(x, y - delta, z)``—are
+    concatenated into a single length-``4N`` coordinate batch while keeping the
+    ``N`` prisms and ``p_est`` untouched. Harmonica evaluates all ``4N`` points
+    in one parallel Numba/Choclo pass, avoiding ``O(N^2)`` Jacobian allocations
+    and paying prism validation, null-prism filtering, and thread-launch overhead
+    only once instead of four times. The resulting vector is then sliced into
+    four length-``N`` blocks to compute ``(d_x+ - d_x-) / (2 * delta)`` and
+    ``(d_y+ - d_y-) / (2 * delta)``.
     """
+    if delta <= 0.0:
+        raise ValueError("delta must be strictly positive.")
+
     tracemalloc.start()
     t0 = time.perf_counter()
 
-    print("Building Transformation Jacobians for Horizontal Derivatives...")
+    print(f"Computing Horizontal Derivatives (delta={delta}m)...")
 
-    if data_type in ["magnetic", "mag"]:
-        if incs is None or decs is None:
-            raise ValueError("Inclination and declination must be provided for magnetic data.")
-        valid_incs = float(incs)
-        valid_decs = float(decs)
+    easting_batch = np.asarray(
+        np.concatenate((easting + delta, easting - delta, easting, easting)),
+        dtype=np.float64,
+    )
+    northing_batch = np.asarray(
+        np.concatenate((northing, northing, northing + delta, northing - delta)),
+        dtype=np.float64,
+    )
+    upwards_batch = np.asarray(np.tile(upwards, 4), dtype=np.float64)
 
-        # X derivative (Easting) Jacobians
-        G_x_plus, _, _ = build_magnetic_jacobian_with_profiling(N, easting + delta, northing, upwards, prisms_layer, valid_incs, valid_decs)
-        G_x_minus, _, _ = build_magnetic_jacobian_with_profiling(N, easting - delta, northing, upwards, prisms_layer, valid_incs, valid_decs)
-        G_dx = (G_x_plus - G_x_minus) / (2.0 * delta)
+    d_batch = _evaluate_layer_field(
+        easting_batch,
+        northing_batch,
+        upwards_batch,
+        prisms_layer,
+        p_est,
+        data_type,
+        incs,
+        decs,
+    )
 
-        # Y derivative (Northing) Jacobians
-        G_y_plus, _, _ = build_magnetic_jacobian_with_profiling(N, easting, northing + delta, upwards, prisms_layer, valid_incs, valid_decs)
-        G_y_minus, _, _ = build_magnetic_jacobian_with_profiling(N, easting, northing - delta, upwards, prisms_layer, valid_incs, valid_decs)
-        G_dy = (G_y_plus - G_y_minus) / (2.0 * delta)
+    n_obs = easting.size
+    d_x_plus = d_batch[0:n_obs]
+    d_x_minus = d_batch[n_obs : 2 * n_obs]
+    d_y_plus = d_batch[2 * n_obs : 3 * n_obs]
+    d_y_minus = d_batch[3 * n_obs : 4 * n_obs]
 
-    elif data_type in ["gravity", "grav"]:
-        # X derivative (Easting) Jacobians
-        G_x_plus, _, _ = build_gravity_jacobian_with_profiling(N, easting + delta, northing, upwards, prisms_layer)
-        G_x_minus, _, _ = build_gravity_jacobian_with_profiling(N, easting - delta, northing, upwards, prisms_layer)
-        G_dx = (G_x_plus - G_x_minus) / (2.0 * delta)
-
-        # Y derivative (Northing) Jacobians
-        G_y_plus, _, _ = build_gravity_jacobian_with_profiling(N, easting, northing + delta, upwards, prisms_layer)
-        G_y_minus, _, _ = build_gravity_jacobian_with_profiling(N, easting, northing - delta, upwards, prisms_layer)
-        G_dy = (G_y_plus - G_y_minus) / (2.0 * delta)
-    else:
-        raise ValueError("Invalid data_type for transformation.")
-
-    # Apply the transformation to the estimated parameters
-    d_dx = G_dx @ p_est
-    d_dy = G_dy @ p_est
+    d_dx = np.asarray((d_x_plus - d_x_minus) / (2.0 * delta), dtype=np.float64)
+    d_dy = np.asarray((d_y_plus - d_y_minus) / (2.0 * delta), dtype=np.float64)
 
     t1 = time.perf_counter()
     _, peak_mem = tracemalloc.get_traced_memory()
@@ -759,6 +793,181 @@ def compute_hgm_transformation(
     hgm = np.sqrt(d_dx**2 + d_dy**2)
     
     return hgm
+
+
+def compute_vertical_derivative_transformation(
+    N: int,
+    easting: NDArray[np.float64],
+    northing: NDArray[np.float64],
+    upwards: NDArray[np.float64],
+    prisms_layer: NDArray[np.float64],
+    p_est: NDArray[np.float64],
+    data_type: str,
+    delta: float = 1.0,
+    order: int = 1,
+    incs: float | None = None,
+    decs: float | None = None,
+) -> NDArray[np.float64]:
+    """
+    Computes the 1st or 2nd vertical derivative (positive downward) using central
+    finite differences evaluated directly from the equivalent layer.
+
+    Parameters
+    ----------
+    N : int
+        Number of observation points / equivalent sources.
+    easting, northing, upwards : NDArray[np.float64]
+        1D observation coordinates in meters (ENU system, upwards positive up).
+    prisms_layer : NDArray[np.float64]
+        Prism boundaries of shape (N, 6) as [West, East, South, North, Bottom, Top].
+    p_est : NDArray[np.float64]
+        Estimated equivalent-layer physical property vector (A/m or kg/m^3).
+    data_type : str
+        Field type: "magnetic"/"mag" or "gravity"/"grav".
+    delta : float, optional
+        Vertical finite-difference step in meters (default is 1.0). Must be strictly
+        positive and keep ``upwards - delta`` strictly above the prism layer top.
+    order : int, optional
+        Derivative order: 1 (1VD) or 2 (2VD). Default is 1.
+    incs, decs : float | None, optional
+        Geomagnetic inclination and declination in degrees (required for magnetic data).
+
+    Returns
+    -------
+    d_dz : NDArray[np.float64]
+        Vertical derivative along downward depth (nT/m or mGal/m for order=1;
+        nT/m^2 or mGal/m^2 for order=2).
+
+    Notes
+    -----
+    **Sign convention (ENU to geophysical depth):**
+    Observation heights ``upwards`` are positive upward, whereas standard
+    geophysical vertical derivatives (1VD/2VD, Fourier ``+k`` / ``+k^2``, and
+    Tilt Angle) are defined with respect to downward depth ``z_down = -z_up``:
+    ``df/dz_down = (d(z - delta) - d(z + delta)) / (2 * delta)`` for ``order=1``
+    and ``d^2f/dz_down^2 = (d(z + delta) - 2*d(z) + d(z - delta)) / delta^2``
+    for ``order=2`` (both positive over positive anomaly peaks).
+
+    **Batched forward-evaluation optimization:**
+    Instead of building dense ``N x N`` Jacobians or issuing separate Harmonica
+    calls per elevation level, the shifted observation levels—``(z + delta, z - delta)``
+    for ``order=1`` (length ``2N``) or ``(z + delta, z, z - delta)`` for ``order=2``
+    (length ``3N``)—are concatenated into a single observation batch while passing
+    the ``N`` prisms and ``p_est`` once. This keeps memory ``O(N)`` and amortizes
+    Harmonica's prism validation, null-prism filtering, and Numba parallel thread
+    launch into a single compiled forward pass.
+    """
+    if delta <= 0.0:
+        raise ValueError("delta must be strictly positive.")
+    if order not in (1, 2):
+        raise ValueError("Unsupported derivative order. Expected 1 or 2.")
+
+    max_prism_top = float(np.max(prisms_layer[:, 5]))
+    upwards_minus = np.asarray(upwards - delta, dtype=np.float64)
+    if bool(np.any(upwards_minus <= max_prism_top)):
+        raise ValueError(
+            f"delta={delta} places perturbed observation points at or below the "
+            f"equivalent layer top ({max_prism_top} m)."
+        )
+
+    tracemalloc.start()
+    t0 = time.perf_counter()
+
+    print(f"Computing Vertical Derivative (order={order}, delta={delta}m)...")
+
+    upwards_plus = np.asarray(upwards + delta, dtype=np.float64)
+    n_shifts = 2 if order == 1 else 3
+    easting_batch = np.asarray(np.tile(easting, n_shifts), dtype=np.float64)
+    northing_batch = np.asarray(np.tile(northing, n_shifts), dtype=np.float64)
+
+    if order == 1:
+        upwards_batch = np.asarray(
+            np.concatenate((upwards_plus, upwards_minus)), dtype=np.float64
+        )
+    else:
+        upwards_batch = np.asarray(
+            np.concatenate((upwards_plus, upwards, upwards_minus)), dtype=np.float64
+        )
+
+    d_batch = _evaluate_layer_field(
+        easting_batch,
+        northing_batch,
+        upwards_batch,
+        prisms_layer,
+        p_est,
+        data_type,
+        incs,
+        decs,
+    )
+
+    n_obs = easting.size
+    if order == 1:
+        d_plus = d_batch[0:n_obs]
+        d_minus = d_batch[n_obs : 2 * n_obs]
+        # ENU upwards is positive up; geophysical 1VD is positive downward: df/dz_down = -df/dz_up
+        d_dz = np.asarray((d_minus - d_plus) / (2.0 * delta), dtype=np.float64)
+    else:
+        d_plus = d_batch[0:n_obs]
+        d_zero = d_batch[n_obs : 2 * n_obs]
+        d_minus = d_batch[2 * n_obs : 3 * n_obs]
+        d_dz = np.asarray((d_plus - 2.0 * d_zero + d_minus) / (delta**2), dtype=np.float64)
+
+    t1 = time.perf_counter()
+    _, peak_mem = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+
+    print(f"Vertical Derivative Transformation Time: {t1 - t0:.2f} s")
+    print(f"Vertical Derivative Peak Memory: {peak_mem / (1024 ** 2):.2f} MB")
+
+    return d_dz
+
+
+def compute_asa_transformation(
+    N: int,
+    easting: NDArray[np.float64],
+    northing: NDArray[np.float64],
+    upwards: NDArray[np.float64],
+    prisms_layer: NDArray[np.float64],
+    p_est: NDArray[np.float64],
+    data_type: str,
+    delta: float = 1.0,
+    incs: float | None = None,
+    decs: float | None = None,
+) -> NDArray[np.float64]:
+    """Computes the Analytic Signal Amplitude (ASA) from the equivalent layer horizontal and vertical derivatives."""
+    d_dx, d_dy = compute_horizontal_derivatives_transformation(
+        N, easting, northing, upwards, prisms_layer, p_est, data_type, delta, incs, decs
+    )
+    d_dz = compute_vertical_derivative_transformation(
+        N, easting, northing, upwards, prisms_layer, p_est, data_type, delta=delta, order=1, incs=incs, decs=decs
+    )
+    return np.asarray(np.sqrt(d_dx**2 + d_dy**2 + d_dz**2), dtype=np.float64)
+
+
+def compute_tilt_angle_transformation(
+    N: int,
+    easting: NDArray[np.float64],
+    northing: NDArray[np.float64],
+    upwards: NDArray[np.float64],
+    prisms_layer: NDArray[np.float64],
+    p_est: NDArray[np.float64],
+    data_type: str,
+    delta: float = 1.0,
+    degrees: bool = True,
+    incs: float | None = None,
+    decs: float | None = None,
+) -> NDArray[np.float64]:
+    """Computes the Tilt Angle (TDR) from the equivalent layer horizontal and vertical derivatives."""
+    d_dx, d_dy = compute_horizontal_derivatives_transformation(
+        N, easting, northing, upwards, prisms_layer, p_est, data_type, delta, incs, decs
+    )
+    d_dz = compute_vertical_derivative_transformation(
+        N, easting, northing, upwards, prisms_layer, p_est, data_type, delta=delta, order=1, incs=incs, decs=decs
+    )
+    hgm = np.sqrt(d_dx**2 + d_dy**2)
+    tilt_rad = np.arctan2(d_dz, hgm)
+    tilt = np.degrees(tilt_rad) if degrees else tilt_rad
+    return np.asarray(tilt, dtype=np.float64)
 
 
 
