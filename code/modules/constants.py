@@ -142,3 +142,44 @@ TRANSFORMATION_TEMPLATES: dict[str, dict[str, Any]] = {
     #     },
     # },
 }
+
+
+# =========================================================
+# PIPELINE RECIPE TEMPLATES
+# =========================================================
+# Ordered sequences of run_ceq.py steps saved under data/<dataset>/config/
+# and executed via: python code/equivalent_layer/run_ceq.py --dataset <name> --pipeline <file.json>
+
+PIPELINE_TEMPLATES: dict[str, dict[str, Any]] = {
+    "regional_residual_separation": {
+        "description": "Low-latitude RTP followed by shallow/deep equivalent-layer regional-residual separation.",
+        "steps": [
+            {
+                "name": "Low-latitude RTP",
+                "execute": True,
+                "type": "mag",
+                "eq_config": "eq_equator.json",
+                "trans_config": "rtp_equator.json",
+            },
+            {
+                "name": "Shallow layer and Upward Continuation",
+                "execute": True,
+                "type": "mag",
+                "eq_config": "eq_shallow.json",
+                "trans_config": "uc_regional.json",
+            },
+            {
+                "name": "Deep layer and Downward Continuation",
+                "execute": True,
+                "type": "mag",
+                "eq_config": "eq_deep.json",
+                "trans_config": "dc_regional.json",
+            },
+            {
+                "name": "Regional-Residual Separation",
+                "execute": True,
+                "sep_config": "sep_1.json",
+            },
+        ],
+    },
+}
