@@ -1,286 +1,234 @@
 # Gmag Filtros
 
-Projeto que reúne desenvolvimento de filtros para aplicação em dados potenciais pelos alunos do GMAG UFPA.
+A Python scientific toolkit for gravity and magnetic potential-field processing using classical prismatic equivalent layers, developed by the GMAG group at UFPA.
 
-## Configurando ambiente de desenvolvimento
+It supports synthetic survey generation (regular grids and scattered/draped surfaces), regularized linear inversion (Cholesky, BVLS, and TRF with positivity constraints; L-curve and Morozov discrepancy parameter selection), equivalent-layer field transformations (continuation, RTP, HGM, vertical derivatives, ASA, Tilt Angle, and Poisson ratio), multi-layer regional-residual separation, JSON-driven pipeline chaining, and interactive/scripted A–B profile analysis.
 
-O ambiente de desenvolvimento é primariamente em Python, assim é necessário que todos os alunos façam o seguinte:
+---
 
-- Em um pc (Windows ou Linux), instale o Python disponível em [https://www.python.org/downloads/](https://www.python.org/downloads/)
-- Escolham um editor/IDE, recomenda-se o VS Code e as seguintes extensões: Pylance, Python, Python Debugger, Python Environments, Rainbow CSV
-- Usem a estrutura de diretório presento no arquivo gmag_filtros.zip
-- Configure um ambiente virtual para o projeto
-- Faça o download dos pacotes necessários informados no arquivo de ambiente requirements.txt
+## Development Environment Setup
 
-Para configurar um ambiente virtual siga os passos abaixo.
+Development uses **Python 3.12+** (compatible with both Ubuntu Linux and Windows). Recommended VS Code extensions: *Pylance*, *Python*, *Python Debugger*, *Python Environments*, and *Rainbow CSV*.
 
-### Configurando Python Env no Windows
+### 1. Create and Activate a Virtual Environment
 
-Comando para criar o ambiente virtual na pasta raiz do projeto
+**Windows (PowerShell):**
 
-```shell
+```powershell
 python -m venv .venv
-```
-
-Para instalar os pacotes necessários para o projeto, primeiro deve-se ativar o ambiente manualmente pelo terminal ou deixando o VS Code ativar. Use o comando abaixo no terminal para ativar o ambiente virtual.
-
-```shell
 .\.venv\Scripts\Activate.ps1
 ```
 
-Você saberá que o ambiente está ativado quando o terminal no VS Code exibir a expressão "(.venv)" como mostrado abaixo
+If PowerShell blocks script execution due to execution policy, allow it for the current terminal session and retry:
 
-```shell
-(.venv) usuario:~/Caminho/gmag_filtros$ 
-```
-
-Pode ser que o Windows impeça a ativação do ambiente devido a questões de segurança em relação a execuções de comandos em Shell, se durante a a ativação do ambiente o terminal exiba alguma mensagem de erro onde o ambiente não for ativado, use o comando abaixo para liberar a sessão
-
-```shell
+```powershell
 Set-ExecutionPolicy Unrestricted -Scope Process
+.\.venv\Scripts\Activate.ps1
 ```
 
-Depois tente ativar o ambiente novamente, deve funcionar agora.
+**Linux (Bash):**
 
-### Configurando Python Env no Linux
-
-Comando para criar o ambiente virtual na pasta raiz do projeto
-
-```shell
+```bash
 python3 -m venv .venv
-```
-
-Use o comando abaixo no terminal para ativar o ambiente virtual.
-
-```shell
 source .venv/bin/activate
 ```
 
-### Instalando os pacotes necessários para o projeto
+Once activated, your prompt will display `(.venv)`.
 
-Os pacotes a serem usados nesse projeto são: harmonica, verde, numpy, pandas, matplotlib e seaborn. Pelo menos por enquanto são esses, caso seja necessário instalar outros, faremos depois. Para instalar esses pacotes, existem duas opções.
+### 2. Install Dependencies
 
-A opção 1, com o ambiente já ativado, requer o comando
+Install the pinned dependencies from `requirements.txt` (including `harmonica`, `verde`, `numpy`, `scipy`, `pandas`, `matplotlib`, `seaborn`, and `PyQt6`):
 
-```python
-pip install pacote 
-```
-
-A opção 2 (a que vamos usar aqui) é instalar os pacotes diretamente de um arquivo de ambiente chamado requirements.txt. Isso é bom porque garante que todos usem exatamente a mesma versão de todos os pacotes. Digite o comando abaixo no terminal
-
-```python
+```bash
 pip install -r requirements.txt
 ```
 
-Pronto, o ambiente já está configurado, pode começar a trabalhar :)
+> **Ubuntu/Debian Linux note (interactive Matplotlib windows):** Qt 6.5+ (`PyQt6`) requires the system `libxcb-cursor0` library to open native GUI windows on X11 (e.g., for interactive profile picking):
+>
+> ```bash
+> sudo apt install libxcb-cursor0
+> ```
 
-## Descrição do diretório
+---
 
-Esse projeto contém as seguintes pastas:
+## Project Structure
 
-- code
-- synthetic data
-- validation
-- data
-- output
+```text
+gmag_filtros/
+├── requirements.txt
+├── readme.md
+├── code/
+│   ├── equivalent_layer/          # Core equivalent-layer pipeline stages
+│   │   ├── run_ceq.py             # Main CLI runner (single stages or JSON --pipeline recipes)
+│   │   ├── inversion_stage.py     # Builds and solves the prismatic equivalent layer
+│   │   ├── transformation_stage.py# Runs single-layer field transformations
+│   │   ├── poisson_stage.py       # Dual-layer trace-scaled Poisson ratio (M / rho)
+│   │   └── separation_stage.py    # Regional-residual field subtraction
+│   ├── modules/                   # Shared mathematical, I/O, and config modules
+│   │   ├── constants.py           # Centralized config templates, suffixes, and pipeline recipes
+│   │   ├── kernel.py              # Jacobian assembly, solvers, and vectorized Harmonica transforms
+│   │   └── utils.py               # File resolution, synthetic helpers, and plotting utilities
+│   ├── tools/                     # Standalone productivity & interpretation utilities
+│   │   ├── setup_dataset_configs.py # Generates starter JSON configs from constants.py templates
+│   │   └── profile_analysis.py    # Interactive & scripted A-B profile extraction/overlay tool
+│   ├── dashboard/
+│   │   └── experiment_setup_dashboard.py # Streamlit dashboard to inspect datasets & sources
+│   ├── synthetic_data/            # Synthetic survey generators (regular grids & scattered data)
+│   ├── validation/                # Analytical validation scripts for each transformation
+│   └── frequency/                 # Reference frequency-domain processing workflow
+├── data/                          # Per-dataset inputs, configs, layers, transforms, profiles
+└── output/                        # Outputs from standalone validation scripts
+```
 
-### Pasta Code
+> **Developing a new transformation:** Prototype and validate it first as a standalone script under `code/validation/` (see `code/validation/transf_name_validation.py` as a template) before integrating it into `kernel.py`, `constants.py`, and `transformation_stage.py`.
 
-A pasta code é onde fica localizado todos os códigos do trabalho, divididas em subpastas:
+---
 
-- equivalent_layer: onde ficam os códigos principais
-  - run_ceq.py: é o script principal que executa todas as tarefas
-  - inversion_stage.py: é o script responsável pela construção da camada equivalente
-  - transformation_stage: é o script que executa a maioria das transformações
-  - poisson_stage: script que contém as instruções para a execução da transformação Razão de Poisson (Poisson ratio)
+## Coordinate System & Input Data Convention
 
-- frequency: contém o código adaptado do fortran que realiza diversas transformações no domínio da frequencia
+The equivalent-layer pipeline expects **ENU (East–North–Up)** Cartesian coordinates in meters:
 
-- modules: contém os módulos onde as funções que executam diversas tarefas estão
-  - constants.py: módulo para guardar valores de constantes, não usado no momento
-  - kernel.py: contém as funções do método grav e mag
-  - utils.py: contém funções de leitura e escrita de dados e plots
+- **`X`**: Easting (m)
+- **`Y`**: Northing (m)
+- **`Z`**: Upward elevation (m, **positive upward**; buried sources have $z < 0$)
+- **`obs`**: Observed field (`nT` for magnetic TFA, `mGal` for gravity $g_z$)
 
-### Pasta synthetic data
+Input CSV files live under `data/<dataset>/input/` (for example, `model2_mag.csv` and `model2_grav.csv`) with columns `X,Y,Z,obs`.
 
-Essa pasta contém os scripts que produzem modelos sintéticos.
+---
 
-- synthetic_data_template.py: produz dados sintéticos (grav e mag) em grid regular e superficie de observação plana, N prismas.
-- synthetic_data_scattered: produz dados sintéticos (grav e mag) em dados espalhados espacialmente.
+## Equivalent Layer Solvers & Regularization
 
-### Pasta validation
-
-Aqui está os testes que mostram a validação das funções que realizam as Transformações.
-
-**Sugestão**: para desenvolver sua transformação, faça nesse formato onde um unico arquivo le os dados de entrada e produz a transformação. Assim que o resultado for validado, a sua função será depois incorporado ao código do projeto. Olhe o arquivo gmag_filtros/code/validation/transf_name_validation.py para usar como template.
-
-### Pasta data
-
-Nessa pasta estão os datasets a serem analizados. Cada subpasta aqui deve ser um único dataset. A execução do script run_ceq.py lê essa pasta e os arquivos contidos nela para produzir resultados, assim os resultados estão em gmag_filtros/data/dataset_name.
-
-### Pasta config_templates
-
-Aqui tem templates para criação de arquivos de configuração da camada equivalente e das transformações.
-
-## Equivalent Layer Solvers
-
-The inversion solver is configured via `"solver"` inside `inversion_parameters` in the equivalent layer JSON file.
+Configured inside `"inversion_parameters"` of each equivalent-layer JSON file:
 
 | Solver | Constraint | Scaling / Speed | When to Use |
 | :--- | :--- | :--- | :--- |
-| **`cholesky`** *(default)* | Unconstrained ($p \in \mathbb{R}$) | Very fast ($G^T G$ precomputed once) | Gravity data, Poisson ratio, upward/downward continuation, and high-latitude magnetic data. |
-| **`bvls`** | Positivity ($p \ge 0$) | Slow for $N > 1000$ (active-set dense solver) | Low-latitude magnetic RTP on small grids ($N \lesssim 1000$) under strictly induced magnetization. |
+| **`cholesky`** *(default)* | Unconstrained ($p \in \mathbb{R}$) | Very fast ($G^T G$ precomputed once) | Gravity data, Poisson ratio, pole-reduced continuations/derivatives, and high-latitude magnetic data. |
+| **`bvls`** | Positivity ($p \ge 0$) | Slow for $N > 1000$ (dense active-set solver) | Low-latitude magnetic RTP on small grids ($N \lesssim 1000$) under strictly induced magnetization. |
 | **`trf`** | Positivity ($p \ge 0$) | Much faster than `bvls` on medium/large grids | Low-latitude magnetic RTP on larger grids ($N > 1000$) under strictly induced magnetization. |
 
 > **Note on Positivity Constraints (`bvls` and `trf`):** Imposing $p \ge 0$ eliminates neighbor sign oscillations that cause striation artifacts in low-latitude Reduction to the Pole (RTP). It assumes strictly induced magnetization with positive susceptibility contrast and is **not** valid for gravity inversions or bodies with strong remanence.
 
-## Como usar o run_ceq.py
+**Regularization selectors (`"reg_selector"`):**
 
-Antes de qualquer coisa, garanta que o terminal esteja aberto (e com ambiente virtual ativado) na pasta onde está o run_ceq.py, ou seja, no terminal deve ter um caminho desse tipo: **seu_caminho/gmag_filtros/code/equivalent_layer**.
+- **`l_curve`** *(default)*: Selects $\mu$ via maximum curvature on the log–log L-curve across `reg_min` to `reg_max` (`steps` log-spaced points).
+- **`discrepancy`**: Morozov's discrepancy principle—selects the largest (smoothest) $\mu$ whose data misfit satisfies $\text{RMSE} \le \text{noise\_sigma}$ (requires `"noise_sigma"` to be set).
 
-Cada dataset deve ser salvo dentro da pasta gmag_filtros/data/**dataset_name**. Nessa pasta deve conter um arquivo com os dados grav e outro com os dados mag. Cada arquivo de dados observados deve seguir a ordem: X,Y,Z,Obs, onde X é Easting, Y é Northing, Z é upwards e Obs é o dado observado. Lembrando que o sistema de coordenadas esperado para a execução da Camada Equivalente Clássica (script run_ceq.py) é o ENU, onde Eixo X é Easting, Y é Northing e Z é Upwards em metros, positivo para cima.
+---
 
-### Exemplo com dataset model2
+## Supported Transformations
 
-Vamos usar como exemplo o dataset model2, dentro dessa pasta existe a pasta **input** onde estão os arquivos de dados observados mag e grav, bem como as imagens dos campos e da fonte verdadeira (isso é possível porque o arquivo synthetic_data_template.py ao gerar o dado sintético, já organiza desta forma). Outra pasta que já vai existir aqui caso o dataset tenha sido criado pelo script será a pasta **config**, com um arquivo chamado eq_layer1.json. Nessa pasta ficarão os arquivos de configuração para construção da camada equivalente e das transformações. Você deve preencher o arquivo eq_layer1.json com as informações relevantes para a construção da camada equivalente que você deseja. É possível construir várias camadas, desde que você use diferentes arquivos json para tal, basta copiar e mudar o nome do arquivo e preencher com as informações necessárias.
+All single-layer transformations in `kernel.py` evaluate the recovered layer directly via vectorized, multi-threaded Harmonica/Choclo forward passes ($O(N)$ memory) without re-assembling dense $N \times N$ Jacobians. Derivative filters batch all shifted observation coordinates into a single Harmonica call.
 
-Representação do diretório de model2:
+| `transformation_type` | Stage / Flag | Key JSON Parameters | Default Column Suffix | Units (Mag / Grav) | Purpose |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `upward_continuation` | `--trans-config` | `dz` (> 0) | `_uc` | `nT` / `mGal` | Attenuates shallow short-wavelength anomalies |
+| `downward_continuation` | `--trans-config` | `dz` (< 0) | `_dc` | `nT` / `mGal` | Projects a higher-level field downward |
+| `reduction_to_pole` | `--trans-config` | `inc_new`, `dec_new` | `_rtp` | `nT` (mag only) | Centers magnetic anomalies over induced sources |
+| `horizontal_gradient_magnitude` | `--trans-config` | `delta` | `_hgm` | `nT/m` / `mGal/m` | Peaks along lateral source contacts / edges |
+| `vertical_derivative` | `--trans-config` | `order` (1 or 2), `delta` | `_vd` / `_vd2` | `nT/m`, `nT/m²` / `mGal/m`, `mGal/m²` | Sharpens anomalies (positive downward: $\partial f/\partial z_{\text{down}}$) |
+| `analytical_signal` | `--trans-config` | `delta` | `_asa` | `nT/m` / `mGal/m` | Total gradient magnitude; peaks over bodies/edges |
+| `tilt_angle` | `--trans-config` | `delta`, `degrees` | `_tilt` | `deg` / `rad` | Amplitude-normalized edge detector ($0^\circ$ over edges) |
+| `poisson` | `--poisson-config` | `density_threshold`, `mu0_min`, `mu0_max`, `steps` | `M_rho` | `A m²/kg` | Estimates $M/\rho$ from trace-scaled grav & mag layers |
+| *Regional–Residual Separation* | `--sep-config` | `original_file`, `original_field`, `regional_file`, `regional_field`, `unit` | `regional`, `residual` | `nT` / `mGal` | Subtracts regional field from total/RTP field |
 
-- data
-  - model2
-    - config
-      - eq_layer1.json
-    - input
-      - model2_grav.csv
-      - model2_mag.csv
-      - figuras e metadata file com informações da fonte
+All transformation configs also support `"output_field": "<custom_name>"` inside `"parameters"` to override the default column suffix.
 
-Exemplo do arquivo eq_layer1.json para o dataset model2:
+---
 
-```json
-{
-    "project_settings": {
-        "gravity_file": "model2_grav.csv",
-        "magnetic_file": "model2_mag.csv"
-    },
-    "data_columns": {
-        "easting_col": "X",
-        "northing_col": "Y",
-        "upwards_col": "Z",
-        "field": "obs"
-    },
-    "inversion_parameters": {
-        "z_top": -200.0,
-        "z_bottom": -1000.0,
-        "incf": 45.0,
-        "decf": 12.0,
-        "incs": 45.0,
-        "decs": 12.0,
-        "reg_min": 1e-06,
-        "reg_max": 100.0,
-        "steps": 20
-    }
-}
+## Using `run_ceq.py`
+
+### Generating Starter Configs
+
+Edit `DATASET_NAME`, `EQ_LAYER_NAMES`, and `TRANSFORMATIONS` in `code/tools/setup_dataset_configs.py` and run it to populate `data/<dataset>/config/` from the centralized templates in `code/modules/constants.py`:
+
+```bash
+python code/tools/setup_dataset_configs.py
 ```
 
-Para executar a construção da Camada Equivalente Clássica (um prisma embaixo de cada ponto de observação), vá na pasta gmag_filtros/code/equivalent_layer/ e encontre o arquivo run_ceq.py, esse é o arquivo que executa esta tarefa. Então, no terminal digite o seguinte comando:
+### Running Individual Stages
 
-```shell
-python run_ceq.py --dataset DATASET_NAME --type DATA_TYPE --eq-config EQ_FILENAME --trans-config TRANSFORMATION_FILENAME --poisson-config POISSON_FILENAME
+```bash
+python code/equivalent_layer/run_ceq.py \
+    --dataset DATASET_NAME \
+    --type mag \
+    --eq-config eq_layer1.json \
+    --trans-config upward_continuation.json
 ```
 
-Onde:
+All stage flags (`--eq-config`, `--trans-config`, `--poisson-config`, `--sep-config`) are optional and can be run independently or combined. Each equivalent-layer JSON produces an isolated output folder under `data/<dataset>/<eq_layer_name>/`, allowing multiple layers and multiple transformations per layer:
 
-- DATASET_NAME é o nome da sua pasta de dados
-- DATA_TYPE é o tipo de dado que será processado (grav/gravity ou mag/magnetic)
-- EQ_FILENAME é o arquivo de configuração para criar a camada equivalente
-- TRANSFORMATION_FILENAME é o arquivo de configuração para uma transformação
-- POISSON_FILENAME é o arquivo de configuração específico para a transformação Razão de Poisson
-
-Dê Enter e espera a finalização do processo, uma mensagem aparecerá no terminal quando o processo estiver completo.
-
-**Observação**: você não precisa rodar o comando com todas as flags ativadas de uma única vez, é possível fazer por partes. Por exemplo, caso queira construir só a camada equivalente, use
-
-```shell
-python run_ceq.py --dataset DATASET_NAME --type DATA_TYPE --eq-config EQ_FILENAME 
+```text
+data/<dataset>/
+├── input/
+│   ├── <dataset>_grav.csv
+│   ├── <dataset>_mag.csv
+│   ├── survey_parameters.json
+│   └── true_source_config.json
+├── config/
+│   ├── eq_layer1.json
+│   ├── upward_continuation.json
+│   └── pipeline_*.json
+├── eq_layer1/
+│   ├── magnetic_standard_equivalent_sources_parameters.csv
+│   ├── magnetic_standard_l_curve_metrics.csv
+│   ├── magnetic_standard_obs_predicted.png
+│   └── transformations/
+│       └── upward_continuation/
+│           ├── magnetic_upward_continuation_500.0m.csv
+│           └── magnetic_upward_continuation_500.0m.png
+├── separation/
+│   └── sep_1/
+│       ├── sep_1_results.csv
+│       └── sep_1_comparison.png
+└── profiles/
+    ├── <profile_name>.png
+    └── <profile_name>.csv
 ```
 
-Assim, uma pasta com o mesmo nome de EQ_FILENAME será criada para guardar os resultados da camada equivalente do tipo DATA_TYPE que criada com as informações presentes em EQ_FILENAME.
+> **Caching behavior:** `inversion_stage.py` skips re-running an inversion if `<data_type>_standard_equivalent_sources_parameters.csv` already exists in the layer folder. Delete or rename that folder if you change inversion parameters and want a fresh run.
 
-Quando esta tarefa for executada, o diretório da dataset mudará para:
+### Chaining Workflows with JSON Pipeline Recipes (`--pipeline`)
 
-- data
-  - model2
-    - config
-      - eq_layer1.json
-    - eq_layer1
-      - DATA_TYPE_standard_equivalent_sources_parameters.csv
-      - DATA_TYPE_standard_l_curve_metrics
-      - figura de comparacao entre campo obs e campo predito pela camada equivalente
-    - input
-      - model2_grav.csv
-      - model2_mag.csv
-      - figuras e metadata file com informações da fonte
+Instead of typing multiple CLI commands (or maintaining OS-specific `.sh`/`.ps1` scripts), you can define an ordered sequence of steps in a JSON recipe inside `data/<dataset>/config/` and run it in a **single cross-platform Python process**:
 
-A pasta **eq_layer1** foi criada para guardar os resultados da camada equivalente criada pelo arquivo de mesmo nome. Assim, toda vez que você criar uma nova camada com nome diferente, uma pasta nova será criada. Isso permite que voce execute transformações para cada camada equivalente de forma isolada. Nessa pasta temos os seguintes arquivos:
-
-- DATA_TYPE_standard_equivalent_sources_parameters.csv: arquivo com as informações dos prismas da camada e o valor da propriedade física estimada
-- DATA_TYPE_standard_l_curve_metrics: arquivo com informações da curva L, método usado para resolver o sistema de equações da inversão
-
-Para executar uma transformação, primeiro é preciso criar o arquivo de configuração referente a tal transformação. Na pasta **config_templates** existe alguns exemplos de como fazer tal, abaixo está o arquivo para continuação para cima:
-
-```json
-{
-    "eq_layer_config": "eq_layer1",
-    "transformation_type": "upward_continuation",
-    "data_type": "magnetic",
-    "execute": true,
-    "parameters": {
-        "dz": 500
-    }
-    
-}
+```bash
+python code/equivalent_layer/run_ceq.py \
+    --dataset model4 \
+    --pipeline pipeline_separation.json
 ```
 
-Nesse arquivo tem-se a determinação de:
+Each entry in `"steps"` maps directly to `run_ceq.py` options (`type`, `eq_config`, `trans_config`, `poisson_config`, `sep_config`), supports `"execute": true/false` to skip steps while iterating, and allows `"trans_config"` to be either a single filename string or a **list of transformation configs** applied to the same equivalent layer. Reusable templates live in `PIPELINE_TEMPLATES` inside `code/modules/constants.py`.
 
-- eq_layer_config: é o arquivo que contém as informações da camada equivalente que será usada de input para a transformação
-- transformation_type: nome da transformação
-- data_type: tipo de dado
-- execute: flag para confirmar execução da transformação
-- parameters: aqui dentro ficam os parametros especificos da transformação, no caso da continuação para cima é a altura do plano de observação desejado
+---
 
-Com uma camada equivalente já construída, para executar a transformação basta digitar no terminal:
+## Profile Analysis (`code/tools/profile_analysis.py`)
 
-```shell
-python run_ceq.py --dataset DATASET_NAME --type DATA_TYPE --trans-config TRANSFORMATION_FILENAME 
+Extract and overlay A–B geophysical profiles from one or more CSVs (supporting regular grids, scattered surveys, and prism-parameter CSVs). Outputs are saved by default to `data/<dataset>/profiles/` as both a 2-panel figure (`.png`) and sampled table (`.csv`).
+
+**Interactive picking** (omit `--point-a` and `--point-b` to click Point A and Point B on the 2D map; exact CLI coordinates are printed to the terminal for reproducibility):
+
+```bash
+python code/tools/profile_analysis.py \
+    data/model5/separation/sep_1/sep_1_results.csv \
+    --fields obs_rtp regional residual
 ```
 
-Quando esta tarefa for executada, o diretório da dataset mudará para:
+**Reproducible multi-file overlay across stages** (using `file.csv:column` syntax):
 
-- data
-  - model2
-    - config
-      - eq_layer1.json
-    - eq_layer1
-      - DATA_TYPE_standard_equivalent_sources_parameters.csv
-      - DATA_TYPE_standard_l_curve_metrics
-      - figura de comparacao entre campo obs e campo predito pela camada equivalente
-      - transformations
-        - TRANSFORMATION_FILENAME
-          - resultados da transformacao aqui
-    - input
-      - model2_grav.csv
-      - model2_mag.csv
-      - figuras e metadata file com informações da fonte
+```bash
+python code/tools/profile_analysis.py \
+    data/model5/input/model5_mag.csv:obs \
+    data/model5/eq_equator/transformations/rtp_equator/magnetic_reduction_to_pole.csv:obs_rtp \
+    data/model5/eq_deep/transformations/dc_regional/magnetic_downward_continuation_-1500.0m.csv:obs_dc \
+    --labels "Observed" "RTP" "Regional (DC)" \
+    --point-a 0 2000 --point-b 4000 2000 \
+    --name ew_center
+```
 
-Essa nova organização permite que eu possa fazer diversas transformações para uma única camada.
+---
 
-## A fazer
-
-- Implementar as transformações: Derivadas, HGM, Tilt, ASA e Deconvolução de Euler
-
-## Tutorial: Low-Latitude RTP and Regional-Residual Separation (`model4`)
+## Tutorial 1: Low-Latitude RTP and Regional–Residual Separation (`model4`)
 
 This walkthrough demonstrates how to chain equivalent-layer inversions and transformations in `gmag_filtros` to solve a complete magnetic processing workflow:
 
@@ -289,9 +237,7 @@ This walkthrough demonstrates how to chain equivalent-layer inversions and trans
 3. Chain a **shallow-to-deep equivalent layer separation** using upward and downward continuation ($H = 1500\text{ m}$) to isolate the regional (deep) and residual (shallow) anomalies.
 4. Validate all three stages quantitatively against the analytical prism fields.
 
-The flowchart below summarizes the test.
-
-```mermaid.js
+```mermaid
 flowchart TD
     RAW["Input Data<br/>input/model4_mag.csv<br/>(I = 10°, D = 12°, z = 0 m)"]
 
@@ -328,13 +274,13 @@ flowchart TD
     DC --> SEP
 ```
 
-The flowchart below summarizes how to use continuation transformation as regional residual separation method
+Conceptual overview of continuation-based regional–residual separation:
 
-```mermaid.js
+```mermaid
 flowchart LR
     OBS["Observed Field at z₀<br/>(Shallow + Deep Sources)"]
     SHALLOW["Shallow Equivalent Layer<br/>(Fits total field at z₀)"]
-    UC["Upward Continuation (+H)<br/>Field projected to z₀ + H<br/><i>Shallow signal attenuated</i>"]
+    UC["Upward Continuation (+H)<br/>Field projected to z₀ + H<br/>Shallow signal attenuated"]
     DEEP["Deep Equivalent Layer<br/>(Fits regional field at z₀ + H)"]
     DC["Downward Continuation (−H)<br/>Regional field projected back to z₀"]
     SUB(("−"))
@@ -344,8 +290,6 @@ flowchart LR
     OBS --> SUB
     SUB --> RES
 ```
-
----
 
 ### 1. Synthetic Benchmark Setup
 
@@ -358,236 +302,169 @@ The `model4` dataset represents two superimposed magnetic prisms with strictly i
 | **Magnetization Intensity ($M$)** | $2.0\text{ A/m}$ | $2.5\text{ A/m}$ |
 | **Ambient Field ($I, D$)** | $I = 10.0^\circ, D = 12.0^\circ$ | $I = 10.0^\circ, D = 12.0^\circ$ |
 
-- **Noise:** $3\%$ Gaussian noise (seed `32`) added to the total anomaly ($\max\vert{}\text{obs}\vert{} = 90.69\text{ nT} \Rightarrow \sigma \approx 2.72\text{ nT}$).
+- **Noise:** $3\%$ Gaussian noise (seed `32`) added to the total anomaly ($\max\vert\text{obs}\vert = 90.69\text{ nT} \Rightarrow \sigma \approx 2.72\text{ nT}$).
 - **Window padding:** Centering the bodies at $(2000, 2000)\text{ m}$ leaves a $1600\text{ m}$ buffer to all four grid edges, preventing dipole-lobe truncation at low inclination.
 
-Place the input data and configuration files in the following layout:
+### 2. Running the Pipeline and Validation
 
-```text
-data/model4/
-├── true_source_config.json
-├── input/
-│   └── model4_mag.csv
-├── config/
-│   ├── eq_equator.json
-│   ├── eq_shallow.json
-│   └── eq_deep.json
-    ├── rtp_equator.json
-    ├── uc_regional.json
-    ├── dc_regional.json
-    └── sep_1.json
-```
-
-### 2. Workflow Configuration Files
-
-#### Step A — Low-Latitude Equivalent Layer & RTP
-
-At $I = 10^\circ$, the magnetic Jacobian is severely ill-conditioned. Unconstrained Cholesky + L-curve inversions tend to fit noise using alternating positive/negative magnetizations between neighboring prisms, which turn into strong stripes when projected to the pole. Setting "solver": "trf" enforces $p \ge 0$ (valid for strictly induced magnetization with positive susceptibility contrast), and "reg_selector": "discrepancy" selects the smoothest regularization parameter $\mu$ whose data misfit stays within the noise floor ($\text{RMSE} \le \sigma$).
-
-File: data/model4/config/eq_equator.json
-
-```json
-{
-    "project_settings": {
-        "magnetic_file": "input/model4_mag.csv"
-    },
-    "data_columns": {
-        "easting_col": "X",
-        "northing_col": "Y",
-        "upwards_col": "Z",
-        "field": "obs"
-    },
-    "inversion_parameters": {
-        "z_top": -200.0,
-        "z_bottom": -300.0,
-        "incs": 10.0,
-        "decs": 12.0,
-        "solver": "trf",
-        "reg_selector": "discrepancy",
-        "noise_sigma": 2.72,
-        "reg_min": 1e-3,
-        "reg_max": 1e4,
-        "steps": 15
-    }
-}
-```
-
-File: data/model4/rtp_equator.json
-
-```json
-{
-    "execute": true,
-    "eq_layer_config": "eq_equator",
-    "transformation_type": "reduction_to_pole",
-    "data_type": "magnetic",
-    "parameters": {
-        "inc_new": 90.0,
-        "dec_new": 0.0
-    }
-}
-```
-
-#### Step B — Shallow Layer at the Pole & Upward Continuation
-
-Once the data is at the pole (obs_rtp), the inverse problem is well-conditioned, so we switch back to the fast "cholesky" solver with "l_curve". Upward-continuing by $H = +1500\text{ m}$ strongly attenuates the short-wavelength shallow source while preserving the long-wavelength deep source.
-
-File: data/model4/config/eq_shallow.json
-
-```json
-{
-    "project_settings": {
-        "magnetic_file": "eq_equator/transformations/rtp_equator/magnetic_reduction_to_pole.csv"
-    },
-    "data_columns": {
-        "easting_col": "X",
-        "northing_col": "Y",
-        "upwards_col": "Z",
-        "field": "obs_rtp"
-    },
-    "inversion_parameters": {
-        "z_top": -200.0,
-        "z_bottom": -300.0,
-        "incs": 90.0,
-        "decs": 0.0,
-        "solver": "cholesky",
-        "reg_selector": "l_curve",
-        "noise_sigma": null,
-        "reg_min": 1e-6,
-        "reg_max": 1e2,
-        "steps": 20
-    }
-}
-```
-
-File: data/model4/config/uc_regional.json
-
-```json
-{
-    "execute": true,
-    "eq_layer_config": "eq_shallow",
-    "transformation_type": "upward_continuation",
-    "data_type": "magnetic",
-    "parameters": {
-        "dz": 1500.0
-    }
-}
-```
-
-#### Step C — Deep Layer & Downward Continuation
-
-Next, we fit a deeper equivalent layer ($z_{\text{top}} = -1800\text{ m}, z_{\text{bottom}} = -2200\text{ m}$) to the upward-continued field (obs_uc, automatically stored at $z = +1500\text{ m}$), and project it back down by $-1500\text{ m}$ to recover the regional field at the original observation plane ($z = 0\text{ m}$).
-
-File: data/model4/config/eq_deep.json
-
-```json
-{
-    "project_settings": {
-        "magnetic_file": "eq_shallow/transformations/uc_regional/magnetic_upward_continuation_1500.0m.csv"
-    },
-    "data_columns": {
-        "easting_col": "X",
-        "northing_col": "Y",
-        "upwards_col": "Z",
-        "field": "obs_uc"
-    },
-    "inversion_parameters": {
-        "z_top": -1800.0,
-        "z_bottom": -2200.0,
-        "incs": 90.0,
-        "decs": 0.0,
-        "solver": "cholesky",
-        "reg_selector": "l_curve",
-        "noise_sigma": null,
-        "reg_min": 1e-6,
-        "reg_max": 1e2,
-        "steps": 20
-    }
-}
-```
-
-File: data/model4/config/dc_regional.json
-
-```json
-{
-    "execute": true,
-    "eq_layer_config": "eq_deep",
-    "transformation_type": "downward_continuation",
-    "data_type": "magnetic",
-    "parameters": {
-        "dz": -1500.0
-    }
-}
-```
-
-#### Step D — Regional-Residual Separation
-
-Finally, separation_stage.py subtracts the downward-continued regional field (obs_dc) from the total pole-reduced field (obs_rtp) to obtain the residual anomaly.
-
-File: data/model4/config/sep_1.json
-
-```json
-{
-    "execute": true,
-    "easting_col": "X",
-    "northing_col": "Y",
-    "original_file": "eq_equator/transformations/rtp_equator/magnetic_reduction_to_pole.csv",
-    "original_field": "obs_rtp",
-    "regional_file": "eq_deep/transformations/dc_regional/magnetic_downward_continuation_-1500.0m.csv",
-    "regional_field": "obs_dc",
-    "unit": "nT"
-}
-```
-
-### 3. Running the Pipeline and Validation
-
-Execute the four chained pipeline steps followed by the analytical validation script:
+Execute the full 4-stage chain with a single `--pipeline` command (or run each stage individually), then validate against the analytical prism fields:
 
 ```bash
-# 1. Low-latitude equivalent layer (positivity + discrepancy) and RTP
-python code/equivalent_layer/run_ceq.py --dataset model4 --type mag --eq-config eq_equator.json --trans-config rtp_equator.json
+# Run all 4 chained stages via the JSON pipeline recipe
+python code/equivalent_layer/run_ceq.py --dataset model4 --pipeline pipeline_separation.json
 
-# 2. Shallow layer at the pole and upward continuation (H = +1500 m)
-python code/equivalent_layer/run_ceq.py --dataset model4 --type mag --eq-config eq_shallow.json --trans-config uc_regional.json
-
-# 3. Deep layer at z = +1500 m and downward continuation back to z = 0 m
-python code/equivalent_layer/run_ceq.py --dataset model4 --type mag --eq-config eq_deep.json --trans-config dc_regional.json
-
-# 4. Regional-residual subtraction (Residual = obs_rtp - obs_dc)
-python code/equivalent_layer/run_ceq.py --dataset model4 --sep-config sep_1.json
-
-# 5. Validate Total (RTP), Regional, and Residual against analytical prism fields
+# Validate Total (RTP), Regional, and Residual against analytical prism fields
 python code/validation/separation_validation.py --dataset model4 --sep-name sep_1
 ```
 
-Outputs are saved under data/model4/separation/sep_1/ (results CSV and 3-panel plot) and data/model4/separation/sep_1/validation/ (validation_metrics.csv, validation_fields.csv, and the $3 \times 3$ validation figure separation_validation_comparison.png).
+Outputs are saved under `data/model4/separation/sep_1/` (`sep_1_results.csv` and `sep_1_comparison.png`) and `data/model4/separation/sep_1/validation/` (`validation_metrics.csv`, `validation_fields.csv`, and `separation_validation_comparison.png`).
 
-### 4. Results & Physical Interpretation
+### 3. Results & Physical Interpretation
 
-Comparing each pipeline stage against the exact analytical pole fields ($I = 90^\circ, D = 0^\circ$) from true_source_config.json yields:
+Comparing each pipeline stage against the exact analytical pole fields ($I = 90^\circ, D = 0^\circ$) from `true_source_config.json` yields:
 
-| Component          | RMSE (nT) | Rel. Error | Max \|Err\| (nT) | Bias (nT) | Corr (r) | True Range (nT) | Est. Range (nT) |
-|--------------------|-----------|------------|------------------|-----------|----------|-----------------|-----------------|
-| Total (RTP)        | 9.69      | 5.04%      | 70.33            | 0.06      | 0.8612   | 0.8 to 193.2    | -9.5 to 122.8   |
-| Regional (Deep)    | 6.50      | 29.70%     | 16.31            | -0.33     | 0.9313   | 1.2 to 23.1     | -7.8 to 38.4    |
-| Residual (Shallow) | 11.43     | 6.58%      | 84.97            | 0.39      | 0.6994   | -3.6 to 170.1   | -30.1 to 85.1   |
+| Component | RMSE (nT) | Rel. Error | Max \|Err\| (nT) | Bias (nT) | Corr (r) | True Range (nT) | Est. Range (nT) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Total (RTP) | 9.69 | 5.04% | 70.33 | 0.06 | 0.8612 | 0.8 to 193.2 | -9.5 to 122.8 |
+| Regional (Deep) | 6.50 | 29.70% | 16.31 | -0.33 | 0.9313 | 1.2 to 23.1 | -7.8 to 38.4 |
+| Residual (Shallow) | 11.43 | 6.58% | 84.97 | 0.39 | 0.6994 | -3.6 to 170.1 | -30.1 to 85.1 |
 
-Error convention: $\text{Error} = \text{Estimated} - \text{Analytical}$ (positive = overestimation).
+*Error convention:* $\text{Error} = \text{Estimated} - \text{Analytical}$ (positive = overestimation).
 
-#### How to Read These Results
+1. **Total Field (RTP) — Resolution vs. Smoothing Trade-off:** Positivity + discrepancy eliminates low-latitude striations ($5.04\%$ relative error, near-zero bias of $0.06\text{ nT}$), while peak damping ($122.8\text{ nT}$ vs. $193.2\text{ nT}$) stems from coarse $200\text{ m}$ spatial sampling (only 3 nodes span the $400\text{ m}$-wide shallow prism).
+2. **Regional Field (Deep) — High Structural Fidelity with Minor Shallow Leakage:** Tracks the deep-source geometry closely ($r = 0.9313$), with a small fraction of the $7\times$-stronger shallow anomaly surviving at $H = 1500\text{ m}$.
+3. **Residual Field (Shallow) — Clean Localization:** Isolates the shallow body cleanly inside its footprint ($6.58\%$ relative error) with no border blow-up.
 
-Validating all three rows separately isolates where errors originate—which is essential when tuning parameters on real or synthetic surveys:
+---
 
-1. **Total Field (RTP) — Resolution vs. Smoothing Trade-off:**
-The positivity constraint and discrepancy principle successfully eliminate low-latitude striation artifacts and border distortions, achieving a $5.04\%$ relative error and virtually zero bias ($0.06\text{ nT}$). However, the estimated peak is damped ($122.8\text{ nT}$ vs. $193.2\text{ nT}$). This is a spatial sampling effect: the shallow prism is $400\text{ m}$ wide at $z = -300\text{ m}$ on a $200\text{ m}$ grid, so only 3 grid nodes span the entire body. First-order Tikhonov smoothing (RTR) combined with $3\%$ noise naturally flattens a 3-node-wide spike. Using a finer grid (e.g., $100\text{ m}$ spacing) resolves this peak without changing the methodology.
+## Tutorial 2: Fine-Grid Separation & Residual Derivative Filters (`model5`)
 
-2. **Regional Field (Deep) — High Structural Fidelity with Minor Shallow Leakage:**
-The recovered regional field tracks the broad deep-source geometry closely ($r = 0.9313$), but its central peak is overestimated ($38.4\text{ nT}$ vs. $23.1\text{ nT}$, giving a $29.70\%$ relative error because the deep signal's amplitude is small). Because the shallow source ($170.1\text{ nT}$) is over $7\times$ stronger than the deep source ($23.1\text{ nT}$), a small fraction of the shallow anomaly still survives at $H = 1500\text{ m}$ and gets absorbed by eq_deep. Increasing $H$ further reduces this leakage, at the trade-off of slightly lower signal-to-noise ratio for the deep source.
+The `model5` dataset uses the **exact same two-prism source geometry** as `model4`, but increases spatial resolution from $200\text{ m}$ ($21 \times 21$, $N = 441$) to **$100\text{ m}$ spacing ($41 \times 41$, $N = 1681$)**. This finer sampling dramatically reduces peak damping over the shallow body (recovering a residual peak of $\sim 146\text{ nT}$ vs. $\sim 85\text{ nT}$ in `model4`) and enables crisp derivative-based edge-detection filters on the isolated residual anomaly.
 
-3. **Residual Field (Shallow) — Clean Localization:**
-Subtracting the regional field isolates the shallow body squarely inside its footprint ($6.58\%$ relative error, $r = 0.6994$) with no border blow-up. The remaining residual error is inherited directly from the two physical effects above: peak damping from coarse sampling in Row 1 and the $+15\text{ nT}$ regional overestimation in Row 2.
+### Workflow Overview
 
-#### Practical Takeaways for Your Own Datasets
+```mermaid
+flowchart TD
+    RAW["Input Data<br/>input/model5_mag.csv<br/>(41×41 grid, 100 m spacing, I = 10°, D = 12°)"]
 
-- **Grid spacing vs. target depth:** Ensure grid spacing $\Delta x \lesssim z_{\text{top}} / 2$ over shallow targets to avoid peak damping under Tikhonov smoothing.
-- **Window size:** Pad the survey area beyond the expected deep-source footprint, especially near the magnetic equator where dipole lobes extend far laterally.
-- **Solver selection:** Use trf (or bvls for $N \lesssim 1000$) with discrepancy for low-latitude RTP under induced magnetization, and switch to cholesky + l_curve for pole-reduced continuations, gravity data, or surveys with remanence.
+    S1["1. Low-Latitude RTP<br/>eq_equator.json (TRF, discrepancy) → rtp_equator.json"]
+    S2["2. Shallow Layer & Upward Continuation<br/>eq_shallow.json → uc_regional.json (dz = +1500 m)"]
+    S3["3. Deep Layer & Downward Continuation<br/>eq_deep.json → dc_regional.json (dz = -1500 m)"]
+    S4["4. Regional–Residual Separation<br/>sep_1.json (Residual = obs_rtp − obs_dc)"]
+    S5["5. Residual Equivalent Layer<br/>eq_residual.json (z = -200 to -300 m, pole)"]
+
+    VD["1st Vertical Derivative<br/>vd_residual.json (residual_vd)"]
+    HGM["Horizontal Gradient Mag.<br/>hgm_residual.json (residual_hgm)"]
+    ASA["Analytic Signal Amplitude<br/>asa_residual.json (residual_asa)"]
+    TILT["Tilt Angle (TDR)<br/>tilt_residual.json (residual_tilt)"]
+
+    RAW --> S1 --> S2 --> S3 --> S4 --> S5
+    S1 --> S4
+    S5 --> VD
+    S5 --> HGM
+    S5 --> ASA
+    S5 --> TILT
+```
+
+### 1. Pipeline Recipe (`data/model5/config/pipeline_separation_derivatives.json`)
+
+All five stages—including fitting `eq_residual.json` to `separation/sep_1/sep_1_results.csv` (`field = "residual"`) and running all four derivative filters on it—are defined in one JSON recipe:
+
+```json
+{
+    "description": "Low-latitude RTP, shallow/deep regional-residual separation, and residual derivative filters (1VD, HGM, ASA, Tilt) for model5.",
+    "steps": [
+        {
+            "name": "Low-latitude RTP",
+            "execute": true,
+            "type": "mag",
+            "eq_config": "eq_equator.json",
+            "trans_config": "rtp_equator.json"
+        },
+        {
+            "name": "Shallow layer and Upward Continuation (H = +1500 m)",
+            "execute": true,
+            "type": "mag",
+            "eq_config": "eq_shallow.json",
+            "trans_config": "uc_regional.json"
+        },
+        {
+            "name": "Deep layer and Downward Continuation (H = 0 m)",
+            "execute": true,
+            "type": "mag",
+            "eq_config": "eq_deep.json",
+            "trans_config": "dc_regional.json"
+        },
+        {
+            "name": "Regional-Residual Separation",
+            "execute": true,
+            "sep_config": "sep_1.json"
+        },
+        {
+            "name": "Residual layer and Derivative Transformations (1VD, HGM, ASA, Tilt)",
+            "execute": true,
+            "type": "mag",
+            "eq_config": "eq_residual.json",
+            "trans_config": [
+                "vd_residual.json",
+                "hgm_residual.json",
+                "asa_residual.json",
+                "tilt_residual.json"
+            ]
+        }
+    ]
+}
+```
+
+### 2. Running the Full `model5` Workflow
+
+```bash
+# Execute all 5 chained stages (RTP -> UC -> DC -> Separation -> 1VD, HGM, ASA, Tilt)
+python code/equivalent_layer/run_ceq.py \
+    --dataset model5 \
+    --pipeline pipeline_separation_derivatives.json
+```
+
+Outputs for Step 5 are saved under `data/model5/eq_residual/transformations/` (`vd_residual/`, `hgm_residual/`, `asa_residual/`, `tilt_residual/`).
+
+You can also inspect all four derivative products along an East–West transect crossing the source center (`Y = 2000 m`) with `profile_analysis.py`:
+
+```bash
+python code/tools/profile_analysis.py \
+    data/model5/eq_residual/transformations/vd_residual/magnetic_vertical_derivative_order1.csv:residual_vd \
+    data/model5/eq_residual/transformations/hgm_residual/magnetic_horizontal_gradient_magnitude.csv:residual_hgm \
+    data/model5/eq_residual/transformations/asa_residual/magnetic_analytical_signal.csv:residual_asa \
+    --labels "1VD (nT/m)" "HGM (nT/m)" "ASA (nT/m)" \
+    --point-a 0 2000 --point-b 4000 2000 \
+    --unit "nT/m" \
+    --name model5_residual_derivatives_ew
+```
+
+### 3. Interpreting the Residual Derivative Maps
+
+- **1st Vertical Derivative (1VD, `residual_vd`):** Produces a sharp positive peak ($\sim +1.0\text{ nT/m}$) centered directly over `[1800, 2200] × [1800, 2200] m` flanked by negative side lobes, sharpening the shallow body relative to the background.
+- **Horizontal Gradient Magnitude (HGM, `residual_hgm`):** Displays a classic local minimum at the body center `(2000, 2000) m` surrounded by a high-gradient ring ($\sim 0.5\text{–}0.68\text{ nT/m}$) directly tracing the prism walls.
+- **Analytic Signal Amplitude (ASA, `residual_asa`):** Strictly positive ($\sim 1.0\text{ nT/m}$ peak) tightly localized over the shallow prism with strong suppression of background variations.
+- **Tilt Angle (TDR, `residual_tilt`):** Reaches $+70^\circ\text{ to }+90^\circ$ over the shallow prism core, crosses $0^\circ$ along its horizontal edges, and turns negative outside. Because Tilt Angle is a self-normalizing ratio ($\operatorname{atan2}(\text{VDR}, \text{HGM})$), it acts as an automatic gain control (AGC): in quiet, low-gradient background regions far from the prism, tiny residual noise ripples are amplified to $\pm 90^\circ$. In practice, interpret Tilt Angle together with amplitude-preserving filters (1VD, HGM, ASA) or increase regularization on `eq_residual` when background noise is present.
+
+---
+
+## Practical Guidelines for Your Own Datasets
+
+- **Grid spacing vs. target depth:** Keep grid spacing $\Delta x \lesssim z_{\text{top}} / 2$ over shallow targets to avoid peak damping under Tikhonov smoothing (compare `model4` at $200\text{ m}$ vs. `model5` at $100\text{ m}$).
+- **Window padding:** Pad the survey area well beyond the expected deep-source footprint, especially near the magnetic equator where dipole lobes extend far laterally.
+- **Solver selection:** Use `trf` (or `bvls` for $N \lesssim 1000$) with `discrepancy` for low-latitude RTP under induced magnetization; switch to `cholesky` + `l_curve` for pole-reduced continuations/derivatives, gravity data, or surveys with remanence.
+
+---
+
+## Roadmap
+
+- [x] Upward & downward continuation
+- [x] Reduction to the Pole (unconstrained & positivity-constrained `bvls`/`trf`)
+- [x] Dual-layer Poisson ratio ($M/\rho$)
+- [x] Multi-layer regional–residual separation
+- [x] Horizontal Gradient Magnitude (HGM), 1st/2nd Vertical Derivatives (1VD/2VD), Analytic Signal Amplitude (ASA), and Tilt Angle (TDR)
+- [x] JSON-driven chained pipelines (`--pipeline`) and interactive/scripted A–B profile analysis
+- [ ] Euler Deconvolution
+- [ ] Complex multi-source and undulating-topography validation benchmarks
+- [ ] Optional low-gradient masking and $0^\circ$ contour overlays for Tilt Angle plots
