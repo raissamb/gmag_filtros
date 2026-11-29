@@ -45,10 +45,20 @@ eq_layer_config: dict[str, Any] = {
 
 
 # =========================================================
-# TRANSFORMATION CONFIG TEMPLATES
+# TRANSFORMATION OUTPUT SUFFIXES & CONFIG TEMPLATES
 # =========================================================
 # Set "output_field" to a custom string (e.g. "tfa_up500") to override
-# the default output filename suffix, or leave as None for default naming.
+# the default output column suffix, or leave as None for default naming.
+
+TRANS_SUFFIXES: dict[str, str] = {
+    "upward_continuation": "_uc",
+    "downward_continuation": "_dc",
+    "reduction_to_pole": "_rtp",
+    "horizontal_gradient_magnitude": "_hgm",
+    "vertical_derivative": "_vd",
+    "analytical_signal": "_asa",
+    "tilt_angle": "_tilt",
+}
 
 TRANSFORMATION_TEMPLATES: dict[str, dict[str, Any]] = {
     "upward_continuation": {
@@ -92,6 +102,38 @@ TRANSFORMATION_TEMPLATES: dict[str, dict[str, Any]] = {
             "output_field": None,
         },
     },
+    "vertical_derivative": {
+        "eq_layer_config": "eq_layer1",
+        "transformation_type": "vertical_derivative",
+        "data_type": "magnetic",
+        "execute": True,
+        "parameters": {
+            "order": 1,
+            "delta": 1.0,
+            "output_field": None,
+        },
+    },
+    "analytical_signal": {
+        "eq_layer_config": "eq_layer1",
+        "transformation_type": "analytical_signal",
+        "data_type": "magnetic",
+        "execute": True,
+        "parameters": {
+            "delta": 1.0,
+            "output_field": None,
+        },
+    },
+    "tilt_angle": {
+        "eq_layer_config": "eq_layer1",
+        "transformation_type": "tilt_angle",
+        "data_type": "magnetic",
+        "execute": True,
+        "parameters": {
+            "delta": 1.0,
+            "degrees": True,
+            "output_field": None,
+        },
+    },
     "poisson": {
         "eq_layer_config": "eq_layer1",
         "transformation_type": "poisson",
@@ -102,34 +144,6 @@ TRANSFORMATION_TEMPLATES: dict[str, dict[str, Any]] = {
         },
     },
     # --- Planned transformations (uncomment as colleagues implement them) ---
-    # "vertical_derivative": {
-    #     "eq_layer_config": "eq_layer1",
-    #     "transformation_type": "vertical_derivative",
-    #     "data_type": "magnetic",
-    #     "execute": True,
-    #     "parameters": {
-    #         "order": 1,
-    #         "output_field": None,
-    #     },
-    # },
-    # "analytical_signal": {
-    #     "eq_layer_config": "eq_layer1",
-    #     "transformation_type": "analytical_signal",
-    #     "data_type": "magnetic",
-    #     "execute": True,
-    #     "parameters": {
-    #         "output_field": None,
-    #     },
-    # },
-    # "tilt_angle": {
-    #     "eq_layer_config": "eq_layer1",
-    #     "transformation_type": "tilt_angle",
-    #     "data_type": "magnetic",
-    #     "execute": True,
-    #     "parameters": {
-    #         "output_field": None,
-    #     },
-    # },
     # "euler_deconvolution": {
     #     "eq_layer_config": "eq_layer1",
     #     "transformation_type": "euler_deconvolution",
@@ -179,6 +193,49 @@ PIPELINE_TEMPLATES: dict[str, dict[str, Any]] = {
                 "name": "Regional-Residual Separation",
                 "execute": True,
                 "sep_config": "sep_1.json",
+            },
+        ],
+    },
+    "regional_residual_separation_derivatives": {
+        "description": "Low-latitude RTP, shallow/deep regional-residual separation, and residual derivative filters (1VD, HGM, ASA, Tilt).",
+        "steps": [
+            {
+                "name": "Low-latitude RTP",
+                "execute": True,
+                "type": "mag",
+                "eq_config": "eq_equator.json",
+                "trans_config": "rtp_equator.json",
+            },
+            {
+                "name": "Shallow layer and Upward Continuation",
+                "execute": True,
+                "type": "mag",
+                "eq_config": "eq_shallow.json",
+                "trans_config": "uc_regional.json",
+            },
+            {
+                "name": "Deep layer and Downward Continuation",
+                "execute": True,
+                "type": "mag",
+                "eq_config": "eq_deep.json",
+                "trans_config": "dc_regional.json",
+            },
+            {
+                "name": "Regional-Residual Separation",
+                "execute": True,
+                "sep_config": "sep_1.json",
+            },
+            {
+                "name": "Residual layer and Derivative Transformations (1VD, HGM, ASA, Tilt)",
+                "execute": True,
+                "type": "mag",
+                "eq_config": "eq_residual.json",
+                "trans_config": [
+                    "vd_residual.json",
+                    "hgm_residual.json",
+                    "asa_residual.json",
+                    "tilt_residual.json",
+                ],
             },
         ],
     },
