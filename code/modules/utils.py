@@ -5,8 +5,11 @@ This module contains utility functions like plotting.
 
 # Imports
 import numpy as np
+from numpy.typing import NDArray
+import pandas as pd
 from pathlib import Path
 import matplotlib.pyplot as plt
+from matplotlib.axes import Axes
 from typing import Optional, Union, Any, Literal, List
 import json
 import verde as vd
@@ -1155,6 +1158,139 @@ def plot_experiment_summary_slide(
 
     fig.savefig(figname, dpi=300, bbox_inches="tight")
     print(f"Slide summary figure saved to: {figname}")
+
+    if show:
+        plt.show()
+    else:
+        plt.close(fig)
+
+
+def plot_tilt_analysis(
+    xcoords: NDArray[np.float64],
+    ycoords: NDArray[np.float64],
+    input_field: NDArray[np.float64],
+    asa_field: NDArray[np.float64],
+    tilt_masked: NDArray[np.float64],
+    degrees: bool,
+    input_label: str,
+    input_unit: str,
+    asa_unit: str,
+    figname: str | Path,
+    mask_threshold_pct: float | None = None,
+    tilt_depth_df: pd.DataFrame | None = None,
+    show: bool = False,
+) -> None:
+    """Plots masked Tilt Angle, 0-deg contour overlays on input and ASA, and optional Tilt-Depth estimates."""
+    tilt_unit = "deg" if degrees else "rad"
+    limit = 90.0 if degrees else float(np.pi / 2.0)
+    tilt_levels = np.linspace(-limit, limit, 19)
+    quarter_angle = 45.0 if degrees else float(np.pi / 4.0)
+
+    has_depth = tilt_depth_df is not None and not tilt_depth_df.empty
+    finite_tilt = tilt_masked[np.isfinite(tilt_masked)]
+    has_zero_crossing = (
+        finite_tilt.size > 0
+        and float(np.min(finite_tilt)) < 0.0
+        and float(np.max(finite_tilt)) > 0.0
+    )
+
+    if has_depth:
+        fig, axes_grid = plt.subplots(2, 2, figsize=(13, 11), constrained_layout=True)
+        ax_tilt: Axes = axes_grid[0, 0]
+        ax_in: Axes = axes_grid[0, 1]
+        ax_asa: Axes = axes_grid[1, 0]
+        ax_depth: Axes | None = axes_grid[1, 1]
+    else:
+        fig, axes_row = plt.subplots(1, 3, figsize=(16, 5.2), constrained_layout=True)
+        ax_tilt = axes_row[0]
+        ax_in = axes_row[1]
+        ax_asa = axes_row[2]
+        ax_depth = None
+
+    # Panel 1: Masked Tilt Angle with 0-deg (and optional +/-45-deg) contours
+    c_tilt = ax_tilt.contourf(
+        xcoords, ycoords, tilt_masked, levels=tilt_levels, cmap="seismic", extend="both"
+    )
+    if has_zero_crossing:
+        ax_tilt.contour(
+            xcoords, ycoords, tilt_masked, levels=[0.0], colors="black", linewidths=1.8
+        )
+        if has_depth:
+            ax_tilt.contour(
+                xcoords,
+                ycoords,
+                tilt_masked,
+                levels=[-quarter_angle, quarter_angle],
+                colors="black",
+                linewidths=1.0,
+                linestyles="--",
+            )
+    fig.colorbar(c_tilt, ax=ax_tilt, label=tilt_unit)
+    mask_note = (
+        f" (ASA ≥ {mask_threshold_pct:.0f}% peak)"
+        if mask_threshold_pct is not None and mask_threshold_pct > 0.0
+        else ""
+    )
+    ax_tilt.set_title(f"Tilt Angle (TDR){mask_note}")
+    ax_tilt.set_xlabel("Easting (m)")
+    ax_tilt.set_ylabel("Northing (m)")
+    ax_tilt.set_aspect("equal")
+
+    # Panel 2: Input field + 0-deg Tilt contour overlay
+    c_in = ax_in.contourf(xcoords, ycoords, input_field, levels=21, cmap="jet")
+    if has_zero_crossing:
+        ax_in.contour(
+            xcoords, ycoords, tilt_masked, levels=[0.0], colors="black", linewidths=1.8
+        )
+    fig.colorbar(c_in, ax=ax_in, label=input_unit)
+    ax_in.set_title(f"{input_label} + Tilt 0° Contour")
+    ax_in.set_xlabel("Easting (m)")
+    ax_in.set_ylabel("Northing (m)")
+    ax_in.set_aspect("equal")
+
+    # Panel 3: ASA + 0-deg Tilt contour overlay
+    c_asa = ax_asa.contourf(xcoords, ycoords, asa_field, levels=21, cmap="jet")
+    if has_zero_crossing:
+        ax_asa.contour(
+            xcoords, ycoords, tilt_masked, levels=[0.0], colors="white", linewidths=1.8
+        )
+    fig.colorbar(c_asa, ax=ax_asa, label=asa_unit)
+    ax_asa.set_title("ASA + Tilt 0° Contour")
+    ax_asa.set_xlabel("Easting (m)")
+    ax_asa.set_ylabel("Northing (m)")
+    ax_asa.set_aspect("equal")
+
+    # Panel 4 (optional): Tilt-Depth estimates along 0-deg contour
+    if ax_depth is not None and tilt_depth_df is not None:
+        ax_depth.contourf(
+            xcoords, ycoords, asa_field, levels=21, cmap="Greys", alpha=0.45
+        )
+        depths = tilt_depth_df["depth_to_top_m"].to_numpy(dtype=np.float64)
+        p05, p50, p95 = np.percentile(depths, [5.0, 50.0, 95.0])
+        p25, p75 = np.percentile(depths, [25.0, 75.0])
+        sc = ax_depth.scatter(
+            tilt_depth_df["X"].to_numpy(dtype=np.float64),
+            tilt_depth_df["Y"].to_numpy(dtype=np.float64),
+            c=depths,
+            cmap="viridis_r",
+            vmin=float(p05),
+            vmax=float(p95) if p95 > p05 else float(p05 + 1.0),
+            s=28,
+            edgecolors="black",
+            linewidths=0.3,
+            zorder=5,
+        )
+        fig.colorbar(sc, ax=ax_depth, label="Estimated Depth to Top (m)")
+        ax_depth.set_title(
+            f"Tilt-Depth along 0° Contour\nMedian: {p50:.1f} m (IQR: {p25:.1f}–{p75:.1f} m)"
+        )
+        ax_depth.set_xlabel("Easting (m)")
+        ax_depth.set_ylabel("Northing (m)")
+        ax_depth.set_aspect("equal")
+
+    fig.suptitle("Tilt Angle Analysis", fontsize=15, fontweight="bold")
+    fig.savefig(Path(figname), dpi=300, bbox_inches="tight")
+    print(f"Tilt analysis plot saved to: {figname}")
 
     if show:
         plt.show()
