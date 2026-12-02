@@ -131,6 +131,8 @@ TRANSFORMATION_TEMPLATES: dict[str, dict[str, Any]] = {
         "parameters": {
             "delta": 1.0,
             "degrees": True,
+            "mask_threshold_pct": 10.0,
+            "compute_tilt_depth": False,
             "output_field": None,
         },
     },

@@ -249,31 +249,77 @@ def run_transformations(dataset_name: str, trans_config_name: str):
     elif trans_type == "tilt_angle":
         delta = float(params.get("delta", 1.0))
         degrees = bool(params.get("degrees", True))
-        print(f"\nRunning {trans_type} (delta={delta}m, degrees={degrees})...")
+        raw_mask_pct = params.get("mask_threshold_pct", 10.0)
+        mask_threshold_pct: float | None = (
+            float(raw_mask_pct) if raw_mask_pct is not None else None
+        )
+        compute_tilt_depth = bool(params.get("compute_tilt_depth", False))
+        print(
+            f"\nRunning {trans_type} (delta={delta}m, degrees={degrees}, "
+            f"mask_threshold_pct={mask_threshold_pct}, compute_tilt_depth={compute_tilt_depth})..."
+        )
 
-        d_transformed = kn.compute_tilt_angle_transformation(
+        d_transformed, asa_field, _, tilt_rad = kn.compute_tilt_angle_components(
             N=N, easting=easting, northing=northing, upwards=upwards,
             prisms_layer=prisms_layer, p_est=p_est, data_type=data_type,
             delta=delta, degrees=degrees, incs=incs, decs=decs
+        )
+        tilt_masked, valid_mask = kn.apply_tilt_low_gradient_mask(
+            d_transformed, asa_field, mask_threshold_pct=mask_threshold_pct
         )
 
         df_export = df_obs.copy()
         out_col = get_output_field_name(field, trans_type, params)
         df_export[out_col] = d_transformed
+        df_export[f"{out_col}_masked"] = tilt_masked
 
         output_file = dirpath / f"{data_type}_{trans_type}.csv"
         df_export.to_csv(output_file, index=False)
 
-        unit = "deg" if degrees else "rad"
-        limit = 90.0 if degrees else float(np.pi / 2.0)
-        tilt_levels = np.linspace(-limit, limit, 19)
-        ut.plot_field_contourf(
-            easting.reshape(grid_shape), northing.reshape(grid_shape),
-            d_transformed.reshape(grid_shape),
-            "Tilt Angle (TDR)",
-            "Easting (m)", "Northing (m)", unit,
-            dirpath / f"{data_type}_{trans_type}.png",
-            levels=tilt_levels, cmap="seismic", show=False
+        tilt_depth_df: pd.DataFrame | None = None
+        if compute_tilt_depth:
+            if data_type not in ["mag", "magnetic"]:
+                print("WARNING: Tilt-Depth estimation is only valid for magnetic data. Skipping Tilt-Depth.")
+            else:
+                if incs is None or abs(incs) < 80.0:
+                    print(
+                        f"WARNING: Tilt-Depth assumes pole-reduced magnetic data (|incs| ≈ 90°), "
+                        f"but equivalent layer '{eq_layer_name}' uses incs={incs}°."
+                    )
+                tilt_depth_df = kn.compute_tilt_depth_from_grid(
+                    easting.reshape(grid_shape),
+                    northing.reshape(grid_shape),
+                    tilt_rad.reshape(grid_shape),
+                    valid_mask.reshape(grid_shape),
+                )
+                depth_csv = dirpath / f"{data_type}_tilt_depth_estimates.csv"
+                tilt_depth_df.to_csv(depth_csv, index=False)
+                if not tilt_depth_df.empty:
+                    depths = tilt_depth_df["depth_to_top_m"].to_numpy(dtype=np.float64)
+                    p25, p50, p75 = np.percentile(depths, [25.0, 50.0, 75.0])
+                    print(
+                        f"Tilt-Depth ({len(depths)} contour pts) — "
+                        f"Median depth to top: {p50:.1f} m (IQR: {p25:.1f}–{p75:.1f} m)"
+                    )
+                else:
+                    print("WARNING: No 0° Tilt contour found inside unmasked region for Tilt-Depth.")
+
+        input_unit = "nT" if data_type in ["mag", "magnetic"] else "mGal"
+        asa_unit = "nT/m" if data_type in ["mag", "magnetic"] else "mGal/m"
+        ut.plot_tilt_analysis(
+            xcoords=easting.reshape(grid_shape),
+            ycoords=northing.reshape(grid_shape),
+            input_field=d_obs.reshape(grid_shape),
+            asa_field=asa_field.reshape(grid_shape),
+            tilt_masked=tilt_masked.reshape(grid_shape),
+            degrees=degrees,
+            input_label=field,
+            input_unit=input_unit,
+            asa_unit=asa_unit,
+            figname=dirpath / f"{data_type}_{trans_type}.png",
+            mask_threshold_pct=mask_threshold_pct,
+            tilt_depth_df=tilt_depth_df,
+            show=False,
         )
 
     ## RTP

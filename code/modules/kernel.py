@@ -13,6 +13,8 @@ import scipy.sparse as sp
 import pandas as pd
 import tracemalloc
 import time
+from contourpy import LineType, contour_generator
+from scipy.interpolate import RegularGridInterpolator
 from scipy.linalg import cho_factor, cho_solve
 from scipy.optimize import lsq_linear
 from typing import Optional
@@ -944,6 +946,33 @@ def compute_asa_transformation(
     return np.asarray(np.sqrt(d_dx**2 + d_dy**2 + d_dz**2), dtype=np.float64)
 
 
+def compute_tilt_angle_components(
+    N: int,
+    easting: NDArray[np.float64],
+    northing: NDArray[np.float64],
+    upwards: NDArray[np.float64],
+    prisms_layer: NDArray[np.float64],
+    p_est: NDArray[np.float64],
+    data_type: str,
+    delta: float = 1.0,
+    degrees: bool = True,
+    incs: float | None = None,
+    decs: float | None = None,
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+    """Computes Tilt Angle along with ASA, HGM, and Tilt in radians from one set of equivalent-layer derivatives."""
+    d_dx, d_dy = compute_horizontal_derivatives_transformation(
+        N, easting, northing, upwards, prisms_layer, p_est, data_type, delta, incs, decs
+    )
+    d_dz = compute_vertical_derivative_transformation(
+        N, easting, northing, upwards, prisms_layer, p_est, data_type, delta=delta, order=1, incs=incs, decs=decs
+    )
+    hgm = np.asarray(np.hypot(d_dx, d_dy), dtype=np.float64)
+    asa = np.asarray(np.sqrt(d_dx**2 + d_dy**2 + d_dz**2), dtype=np.float64)
+    tilt_rad = np.asarray(np.arctan2(d_dz, hgm), dtype=np.float64)
+    tilt = np.asarray(np.degrees(tilt_rad), dtype=np.float64) if degrees else tilt_rad
+    return tilt, asa, hgm, tilt_rad
+
+
 def compute_tilt_angle_transformation(
     N: int,
     easting: NDArray[np.float64],
@@ -958,16 +987,107 @@ def compute_tilt_angle_transformation(
     decs: float | None = None,
 ) -> NDArray[np.float64]:
     """Computes the Tilt Angle (TDR) from the equivalent layer horizontal and vertical derivatives."""
-    d_dx, d_dy = compute_horizontal_derivatives_transformation(
-        N, easting, northing, upwards, prisms_layer, p_est, data_type, delta, incs, decs
+    tilt, _, _, _ = compute_tilt_angle_components(
+        N=N,
+        easting=easting,
+        northing=northing,
+        upwards=upwards,
+        prisms_layer=prisms_layer,
+        p_est=p_est,
+        data_type=data_type,
+        delta=delta,
+        degrees=degrees,
+        incs=incs,
+        decs=decs,
     )
-    d_dz = compute_vertical_derivative_transformation(
-        N, easting, northing, upwards, prisms_layer, p_est, data_type, delta=delta, order=1, incs=incs, decs=decs
+    return tilt
+
+
+def apply_tilt_low_gradient_mask(
+    tilt: NDArray[np.float64],
+    asa: NDArray[np.float64],
+    mask_threshold_pct: float | None = 10.0,
+) -> tuple[NDArray[np.float64], NDArray[np.bool_]]:
+    """Masks Tilt Angle cells where ASA is below mask_threshold_pct percent of peak ASA."""
+    if mask_threshold_pct is None or mask_threshold_pct <= 0.0:
+        valid_mask = np.ones(tilt.shape, dtype=np.bool_)
+        return np.asarray(tilt.copy(), dtype=np.float64), valid_mask
+    if mask_threshold_pct >= 100.0:
+        raise ValueError("mask_threshold_pct must be strictly less than 100.")
+
+    asa_max = float(np.nanmax(asa))
+    if not np.isfinite(asa_max) or asa_max <= 0.0:
+        valid_mask = np.zeros(tilt.shape, dtype=np.bool_)
+        return np.full(tilt.shape, np.nan, dtype=np.float64), valid_mask
+
+    threshold = (mask_threshold_pct / 100.0) * asa_max
+    valid_mask = np.asarray(asa >= threshold, dtype=np.bool_)
+    tilt_masked = np.where(valid_mask, tilt, np.nan)
+    return np.asarray(tilt_masked, dtype=np.float64), valid_mask
+
+
+def compute_tilt_depth_from_grid(
+    easting_2d: NDArray[np.float64],
+    northing_2d: NDArray[np.float64],
+    tilt_rad_2d: NDArray[np.float64],
+    valid_mask_2d: NDArray[np.bool_] | None = None,
+) -> pd.DataFrame:
+    """Estimates magnetic source depth-to-top along the 0-radian Tilt contour via z_c = 1 / |grad_h(tilt_rad)| (Salem et al., 2008)."""
+    ux = np.asarray(easting_2d[0, :], dtype=np.float64)
+    uy = np.asarray(northing_2d[:, 0], dtype=np.float64)
+
+    # Compute horizontal gradient of unmasked tilt (rad/m) to avoid NaN edge distortion
+    dtilt_dy, dtilt_dx = np.gradient(tilt_rad_2d, uy, ux)
+    hd_tilt = np.asarray(np.hypot(dtilt_dx, dtilt_dy), dtype=np.float64)
+
+    tilt_for_contour = (
+        np.where(valid_mask_2d, tilt_rad_2d, np.nan)
+        if valid_mask_2d is not None
+        else tilt_rad_2d
     )
-    hgm = np.sqrt(d_dx**2 + d_dy**2)
-    tilt_rad = np.arctan2(d_dz, hgm)
-    tilt = np.degrees(tilt_rad) if degrees else tilt_rad
-    return np.asarray(tilt, dtype=np.float64)
+
+    cg = contour_generator(
+        x=ux, y=uy, z=tilt_for_contour, line_type=LineType.Separate
+    )
+    raw_lines = cg.lines(0.0)
+    segments: list[NDArray[np.float64]] = []
+    if isinstance(raw_lines, list):
+        for seg in raw_lines:
+            arr = np.asarray(seg, dtype=np.float64)
+            if arr.ndim == 2 and arr.shape[0] > 0 and arr.shape[1] == 2:
+                segments.append(arr)
+
+    empty_df = pd.DataFrame(columns=["X", "Y", "hd_tilt_rad_m", "depth_to_top_m"])
+    if not segments:
+        return empty_df
+
+    contour_pts = np.vstack(segments)
+    interp_hd = RegularGridInterpolator(
+        (uy, ux),
+        hd_tilt,
+        method="linear",
+        bounds_error=False,
+        fill_value=np.nan,
+    )
+    query_pts = np.column_stack((contour_pts[:, 1], contour_pts[:, 0]))
+    hd_vals = np.asarray(interp_hd(query_pts), dtype=np.float64)
+
+    valid = np.isfinite(hd_vals) & (hd_vals > 1e-12)
+    if not bool(np.any(valid)):
+        return empty_df
+
+    valid_pts = contour_pts[valid]
+    valid_hd = hd_vals[valid]
+    depths = np.asarray(1.0 / valid_hd, dtype=np.float64)
+
+    return pd.DataFrame(
+        {
+            "X": valid_pts[:, 0],
+            "Y": valid_pts[:, 1],
+            "hd_tilt_rad_m": valid_hd,
+            "depth_to_top_m": depths,
+        }
+    )
 
 
 
