@@ -242,3 +242,178 @@ PIPELINE_TEMPLATES: dict[str, dict[str, Any]] = {
         ],
     },
 }
+
+
+# =========================================================
+# INTERPRETATION & MULTI-PANEL FIGURE COMPOSER CONSTANTS
+# =========================================================
+
+INTERPRETATION_SUBDIR = "interpretation"
+FIGURES_SUBDIR = "figures"
+PROFILES_SUBDIR = "profiles"
+
+# Point-count threshold above which interactive UI advises running transforms via CLI
+LARGE_DATASET_THRESHOLD = 2500
+
+COORDINATE_COLUMNS: frozenset[str] = frozenset(
+    {
+        "X",
+        "Y",
+        "Z",
+        "West",
+        "East",
+        "South",
+        "North",
+        "Bottom",
+        "Top",
+    }
+)
+
+PRISM_BOUND_COLUMNS: tuple[str, str, str, str] = ("West", "East", "South", "North")
+
+TILT_DEPTH_COLUMNS: tuple[str, str, str] = ("X", "Y", "depth_to_top_m")
+
+DERIVED_OPERATIONS: tuple[str, ...] = (
+    "mask_by_threshold",
+    "difference",
+    "sum",
+    "ratio",
+    "product",
+    "normalize",
+)
+
+PROFILE_NORMALIZATION_MODES: tuple[str, ...] = (
+    "none",
+    "minmax",
+    "zscore",
+)
+
+FIELD_UNIT_BY_SUFFIX: dict[str, dict[str, str]] = {
+    "magnetic": {
+        "_hgm": "nT/m",
+        "_asa": "nT/m",
+        "_vd2": "nT/m²",
+        "_vd": "nT/m",
+        "_tilt_masked": "deg",
+        "_tilt": "deg",
+        "depth_to_top_m": "m",
+        "P_est": "A/m",
+        "_default": "nT",
+    },
+    "gravity": {
+        "_hgm": "mGal/m",
+        "_asa": "mGal/m",
+        "_vd2": "mGal/m²",
+        "_vd": "mGal/m",
+        "_tilt_masked": "deg",
+        "_tilt": "deg",
+        "depth_to_top_m": "m",
+        "P_est": "kg/m³",
+        "_default": "mGal",
+    },
+}
+
+DERIVED_MAP_SPEC_TEMPLATE: dict[str, Any] = {
+    "name": "tilt_masked_custom",
+    "operation": "mask_by_threshold",
+    "primary": {
+        "file": "eq_residual/transformations/tilt_residual/magnetic_tilt_angle.csv",
+        "column": "residual_tilt",
+    },
+    "secondary": {
+        "file": "eq_residual/transformations/asa_residual/magnetic_analytical_signal.csv",
+        "column": "residual_asa",
+    },
+    "parameters": {
+        "mask_threshold_pct": 25.0,
+    },
+    "output_column": "residual_tilt_masked_custom",
+    "unit": "deg",
+}
+
+FIGURE_SPEC_TEMPLATE: dict[str, Any] = {
+    "title": "Multi-View Geophysical Interpretation",
+    "nrows": 2,
+    "ncols": 2,
+    "figsize": [14.0, 11.0],
+    "dpi": 300,
+    "transect": {
+        "point_a": [0.0, 2000.0],
+        "point_b": [4000.0, 2000.0],
+        "label_a": "A",
+        "label_b": "B",
+    },
+    "panels": [
+        {
+            "type": "map",
+            "title": "Observed TFA",
+            "file": "input/model5_mag.csv",
+            "column": "obs",
+            "unit": "nT",
+            "cmap": "jet",
+            "levels": 21,
+            "symmetric": False,
+            "show_transect": True,
+        },
+        {
+            "type": "map",
+            "title": "RTP + Tilt 0° Contour",
+            "file": "eq_equator/transformations/rtp_equator/magnetic_reduction_to_pole.csv",
+            "column": "obs_rtp",
+            "unit": "nT",
+            "cmap": "jet",
+            "levels": 21,
+            "symmetric": False,
+            "show_transect": True,
+            "contour_overlay": {
+                "file": "eq_residual/transformations/tilt_residual/magnetic_tilt_angle.csv",
+                "column": "residual_tilt_masked",
+                "levels": [0.0],
+                "colors": "black",
+                "linewidths": 1.6,
+                "linestyles": "-",
+            },
+        },
+        {
+            "type": "map",
+            "title": "Residual ASA + Tilt-Depth",
+            "file": "eq_residual/transformations/asa_residual/magnetic_analytical_signal.csv",
+            "column": "residual_asa",
+            "unit": "nT/m",
+            "cmap": "Greys",
+            "levels": 21,
+            "alpha": 0.45,
+            "show_colorbar": False,
+            "show_transect": False,
+            "tilt_depth_overlay": {
+                "file": "eq_residual/transformations/tilt_residual/magnetic_tilt_depth_estimates.csv",
+                "cmap": "viridis_r",
+                "size": 28.0,
+                "show_stats": True,
+            },
+        },
+        {
+            "type": "profile",
+            "title": "A–B Profile: Residual vs. HGM",
+            "n_points": 200,
+            "method": "linear",
+            "normalize": "none",
+            "series": [
+                {
+                    "file": "separation/sep_1/sep_1_results.csv",
+                    "column": "residual",
+                    "label": "Residual (nT)",
+                    "unit": "nT",
+                    "axis": "left",
+                },
+                {
+                    "file": "eq_residual/transformations/hgm_residual/magnetic_horizontal_gradient_magnitude.csv",
+                    "column": "residual_hgm",
+                    "label": "HGM (nT/m)",
+                    "unit": "nT/m",
+                    "axis": "right",
+                },
+            ],
+        },
+    ],
+}
