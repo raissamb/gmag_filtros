@@ -1,21 +1,24 @@
 # Session Notes — gmag_filtros
 
-- **Last updated:** 2026-12-02
+- **Last updated:** 2026-12-04
 - **Branch:** `dev`
-- **Active dataset / configs:** `data/model5/config/pipeline_separation_derivatives.json`, `data/model5/config/tilt_residual.json`
+- **Active dataset / configs:** `data/model5/config/fig_model5_comparison.json`, `data/model5/interpretation/tilt_masked_custom_recipe.json`
 
 ## Completed This Session
-- **Tools (`code/tools/`):** Created `code/tools/`, moved `setup_dataset_configs.py` from `code/equivalent_layer/`, and added `profile_analysis.py` (interactive/explicit A–B profiles, multi-column/multi-file overlays, saved to `data/<dataset>/profiles/`) and `plot_layer_geometry.py` (unified E–Z cross-section of obs surface, layers, continuations, true prisms + side metadata box).
-- **Environment:** Installed `PyQt6==6.12.1` into `.venv` and updated `requirements.txt` (Ubuntu X11 needs `sudo apt install libxcb-cursor0` for Qt6 GUI windows).
-- **Kernel optimizations & new filters (`code/modules/kernel.py`):** Added `_evaluate_layer_field` (direct vectorized Harmonica/Choclo forward pass, O(N) memory) and switched continuation, RTP, horizontal derivatives (4N batch), and new 1st/2nd vertical derivatives (2N/3N batch, positive downward in ENU) to use it; added `compute_asa_transformation`, `compute_tilt_angle_components`, `apply_tilt_low_gradient_mask` (ASA threshold), and `compute_tilt_depth_from_grid` (Salem et al., 2008).
-- **Pipeline & Templates (`constants.py`, `run_ceq.py`, `transformation_stage.py`, `utils.py`):** Centralized `TRANS_SUFFIXES`, updated `TRANSFORMATION_TEMPLATES` (`vertical_derivative`, `analytical_signal`, `tilt_angle` with `mask_threshold_pct` & `compute_tilt_depth`), added `PIPELINE_TEMPLATES` + `--pipeline` JSON recipe runner (supporting list `trans_config`), wired 1VD/2VD/ASA/Tilt into `transformation_stage.py`, and added 4-panel `plot_tilt_analysis`.
-- **Verified on `model4` & `model5`:** Created `data/model4/config/pipeline_separation.json` and `data/model5/config/` residual/derivative/pipeline configs; verified full `model5` 5-step run (`mask_threshold_pct=25.0` cleanly isolated the central prism; Tilt-Depth median `155.2 m`, IQR `130.5–180.3 m`) and `data/model5/layer_geometry.png`.
-- **Documentation:** Streamlined `readme.md` in English as a pure project reference and moved `model4`/`model5` tutorials to `docs/tutorials.md`.
+- **Phase 1 — Shared Interpretation & Figure Composer (`code/modules/`, `code/tools/`):**
+  - Updated `code/modules/constants.py` with interpretation/figures folder names, `LARGE_DATASET_THRESHOLD = 2500`, suffix-based unit inference, and `DERIVED_MAP_SPEC_TEMPLATE` / `FIGURE_SPEC_TEMPLATE`.
+  - Created `code/modules/interpretation.py` (dataset catalog discovery, regular/scattered `FieldLayer` loader, Tilt-Depth loader, map algebra & `mask_by_threshold` combiner with JSON provenance recipes, multi-field normalized profile extraction, 2D Matplotlib helpers).
+  - Created `code/modules/figure_composer.py` (JSON-driven `nrows × ncols` Matplotlib composer supporting 2D maps, contour overlays, Tilt-Depth overlays, shared A–B transects, and single/dual-axis/normalized 1D profiles) and CLI runner `code/tools/compose_figure.py`.
+- **Phase 2 — Multi-Page Streamlit Workspace (`code/dashboard/`):**
+  - Created `code/dashboard/gmag_app.py`, `shared.py`, and 4 interactive views under `code/dashboard/views/`: `explorer_combiner.py`, `interactive_profiles.py` (Plotly click-to-pick A–B), `figure_composer_view.py`, and `run_transformation_view.py` (JSON-backed transformations with large-dataset CLI advisory).
+  - Refactored `code/dashboard/experiment_setup_dashboard.py` to embed cleanly in `gmag_app.py` while remaining standalone-runnable.
+- **Environment:** Installed `plotly==7.2.0` into `.venv` and pinned `plotly==7.2.0` + `streamlit==1.67.0` in `requirements.txt`.
+- **Verified on `model5`:** Rendered `data/model5/figures/fig_model5_comparison.png`, verified derived map algebra (`tilt_masked_custom.csv`), and tested all 5 `gmag_app.py` pages + interactive flows via Streamlit `AppTest`.
 
 ## Open Issues & Pylance Warnings
-- None reported (all edited modules pass Pylance cleanly after saving).
+- None reported (verify Pylance cleanly in editor after opening new dashboard/module files).
 - Note for another Ubuntu/Debian machine: run `sudo apt install libxcb-cursor0` if using `PyQt6` interactive mode in `profile_analysis.py`.
 
-## Immediate Next Step
-- Integrate colleague's **Euler Deconvolution** implementation and compare its depth solutions (across Structural Indices) against `model5` Tilt-Depth (`magnetic_tilt_depth_estimates.csv`).
-- Design next-phase **complex multi-source and undulating-topography** synthetic benchmarks for validation.
+## Immediate Next Steps
+1. Integrate colleagues' **Euler Deconvolution** code and compare depth solutions against `model5` Tilt-Depth (`magnetic_tilt_depth_estimates.csv`), adding Euler overlay support to `figure_composer.py` & `gmag_app.py`.
+2. **Phase 3 — Python Packaging:** Restructure into an installable `gmag-filtros` package (`pyproject.toml`, decoupled `--data-dir`, CLI entry points `gmag-app`, `gmag-run`, `gmag-profile`, `gmag-compose`, and bundled student demo dataset) plus update `readme.md` / `docs/` with large-dataset CLI guidance.
