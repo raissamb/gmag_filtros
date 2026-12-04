@@ -93,7 +93,7 @@ def build_sources_dataframe(
 def display_figure(path: Optional[Path], caption: str, missing_label: str) -> None:
     """Displays an image if found, or an informative placeholder."""
     if path is not None and path.exists():
-        st.image(str(path), caption=caption, use_container_width=True)
+        st.image(str(path), caption=caption, width="stretch")
     else:
         st.info(f"Figure not found: `{missing_label}`")
 
@@ -102,32 +102,33 @@ def display_figure(path: Optional[Path], caption: str, missing_label: str) -> No
 # 2. STREAMLIT APP LAYOUT
 # =========================================================
 
-def main() -> None:
-    st.set_page_config(
-        page_title="Gmag Filtros — Experiment Setup",
-        layout="wide",
-        initial_sidebar_state="expanded",
-    )
 
-    current_file = Path(__file__).resolve()
-    try:
-        data_folder = find_data_folder(current_file.parent)
-    except FileNotFoundError as exc:
-        st.error(str(exc))
-        return
-
+def render_experiment_setup(
+    data_folder: Path,
+    selected_model: Optional[str] = None,
+    embedded: bool = False,
+) -> None:
+    """Renders the synthetic experiment setup viewer, either standalone or embedded in gmag_app."""
     models = discover_models(data_folder)
     if not models:
-        st.warning(f"No synthetic models found in `{data_folder}`.")
+        st.warning(f"No synthetic models with `true_source_config.json` found in `{data_folder}`.")
         return
 
-    # --- Sidebar ---
-    st.sidebar.title("Gmag Filtros")
-    st.sidebar.caption("Synthetic Experiment Setup")
+    if embedded:
+        if selected_model is None or selected_model not in models:
+            st.info(
+                f"Dataset `{selected_model}` does not have a synthetic `input/true_source_config.json`. "
+                "Select a synthetic model below to inspect its setup:"
+            )
+            chosen_model = st.selectbox("Synthetic Model", models, index=0, key="exp_setup_model")
+        else:
+            chosen_model = selected_model
+    else:
+        st.sidebar.title("Gmag Filtros")
+        st.sidebar.caption("Synthetic Experiment Setup")
+        chosen_model = st.sidebar.selectbox("Select Model", models, index=0)
 
-    selected_model = st.sidebar.selectbox("Select Model", models, index=0)
-    input_dir = data_folder / selected_model / "input"
-
+    input_dir = data_folder / chosen_model / "input"
     source_cfg = load_json_if_exists(input_dir / "true_source_config.json")
     survey_params = load_json_if_exists(input_dir / "survey_parameters.json")
 
@@ -135,44 +136,61 @@ def main() -> None:
         st.error(f"Missing `true_source_config.json` in `{input_dir}`.")
         return
 
-    st.sidebar.divider()
-    st.sidebar.markdown("**Magnetization Direction**")
-    st.sidebar.write(
-        f"Inclination: **{source_cfg.get('inc', 'N/A')}°**  \n"
-        f"Declination: **{source_cfg.get('dec', 'N/A')}°**"
-    )
+    if not embedded:
+        st.sidebar.divider()
+        st.sidebar.markdown("**Magnetization Direction**")
+        st.sidebar.write(
+            f"Inclination: **{source_cfg.get('inc', 'N/A')}°**  \n"
+            f"Declination: **{source_cfg.get('dec', 'N/A')}°**"
+        )
 
-    if survey_params is not None:
-        region = survey_params.get("region", [])
-        if len(region) == 4:
-            st.sidebar.markdown("**Survey Region (m)**")
-            st.sidebar.write(
-                f"Easting: `{region[0]}` to `{region[1]}`  \n"
-                f"Northing: `{region[2]}` to `{region[3]}`"
+        if survey_params is not None:
+            region = survey_params.get("region", [])
+            if len(region) == 4:
+                st.sidebar.markdown("**Survey Region (m)**")
+                st.sidebar.write(
+                    f"Easting: `{region[0]}` to `{region[1]}`  \n"
+                    f"Northing: `{region[2]}` to `{region[3]}`"
+                )
+            st.sidebar.markdown("**Reproducibility**")
+            st.sidebar.write(f"Random Seed: `{survey_params.get('seed', 'N/A')}`")
+
+        st.sidebar.divider()
+        st.sidebar.markdown("**Presentation Export**")
+        slide_path = input_dir / f"{chosen_model}_slide_summary.png"
+        if slide_path.exists():
+            st.sidebar.download_button(
+                label="Download Slide Summary (PNG)",
+                data=slide_path.read_bytes(),
+                file_name=slide_path.name,
+                mime="image/png",
+                width="stretch",
             )
-        st.sidebar.markdown("**Reproducibility**")
-        st.sidebar.write(f"Random Seed: `{survey_params.get('seed', 'N/A')}`")
+        else:
+            st.sidebar.caption(
+                f"`{slide_path.name}` not found. Re-run the synthetic data script to generate it."
+            )
 
-
-    st.sidebar.divider()
-    st.sidebar.markdown("**Presentation Export**")
-    slide_path = input_dir / f"{selected_model}_slide_summary.png"
-    if slide_path.exists():
-        st.sidebar.download_button(
-            label="Download Slide Summary (PNG)",
-            data=slide_path.read_bytes(),
-            file_name=slide_path.name,
-            mime="image/png",
-            use_container_width=True,
-        )
-    else:
-        st.sidebar.caption(
-            f"`{slide_path.name}` not found. Re-run the synthetic data script to generate it."
-        )
-    
-    
     # --- Main Header ---
-    st.title(f"Experimental Setup: `{selected_model}`")
+    header_col, export_col = st.columns([3, 1])
+    with header_col:
+        st.title(f"Experimental Setup: `{chosen_model}`")
+    with export_col:
+        slide_path_main = input_dir / f"{chosen_model}_slide_summary.png"
+        if embedded and slide_path_main.exists():
+            st.download_button(
+                label="Download Slide Summary (PNG)",
+                data=slide_path_main.read_bytes(),
+                file_name=slide_path_main.name,
+                mime="image/png",
+                width="stretch",
+            )
+
+    if embedded:
+        m_inc = source_cfg.get("inc", "N/A")
+        m_dec = source_cfg.get("dec", "N/A")
+        seed = survey_params.get("seed", "N/A") if survey_params is not None else "N/A"
+        st.caption(f"Magnetization: Inc = {m_inc}°, Dec = {m_dec}° | Random Seed: {seed}")
 
     # --- Top KPI Row ---
     if survey_params is not None:
@@ -222,14 +240,14 @@ def main() -> None:
     with tab_fields:
         tfa_path = resolve_first_existing(
             input_dir,
-            [f"{selected_model}_tfa_noisy.png", f"{selected_model}_tfa_scatter.png"],
+            [f"{chosen_model}_tfa_noisy.png", f"{chosen_model}_tfa_scatter.png"],
         )
         gz_path = resolve_first_existing(
             input_dir,
-            [f"{selected_model}_gz_noisy.png", f"{selected_model}_gz_scatter.png"],
+            [f"{chosen_model}_gz_noisy.png", f"{chosen_model}_gz_scatter.png"],
         )
         topo_path = resolve_first_existing(
-            input_dir, [f"{selected_model}_topography.png"]
+            input_dir, [f"{chosen_model}_topography.png"]
         )
 
         col1, col2 = st.columns(2)
@@ -237,13 +255,13 @@ def main() -> None:
             display_figure(
                 tfa_path,
                 caption="Total Field Anomaly (TFA) with Noise",
-                missing_label=f"{selected_model}_tfa_*.png",
+                missing_label=f"{chosen_model}_tfa_*.png",
             )
         with col2:
             display_figure(
                 gz_path,
                 caption="Vertical Gravity Component (g_z) with Noise",
-                missing_label=f"{selected_model}_gz_*.png",
+                missing_label=f"{chosen_model}_gz_*.png",
             )
 
         if topo_path is not None:
@@ -253,20 +271,20 @@ def main() -> None:
                 display_figure(
                     topo_path,
                     caption="Draped Observation Height (m)",
-                    missing_label=f"{selected_model}_topography.png",
+                    missing_label=f"{chosen_model}_topography.png",
                 )
 
     # Tab 2: Source Geometry & Sampling
     with tab_geometry:
         footprint_path = resolve_first_existing(
-            input_dir, [f"{selected_model}_source_footprint.png"]
+            input_dir, [f"{chosen_model}_source_footprint.png"]
         )
         combined_3d_path = resolve_first_existing(
             input_dir,
             [
-                f"{selected_model}_3d_sources_and_surface.png",
-                f"{selected_model}_3d_source_full.png",
-                f"{selected_model}_3d_surface.png",
+                f"{chosen_model}_3d_sources_and_surface.png",
+                f"{chosen_model}_3d_source_full.png",
+                f"{chosen_model}_3d_surface.png",
             ],
         )
 
@@ -275,18 +293,18 @@ def main() -> None:
             display_figure(
                 footprint_path,
                 caption="2D Source Footprints & Observation Point Coverage",
-                missing_label=f"{selected_model}_source_footprint.png",
+                missing_label=f"{chosen_model}_source_footprint.png",
             )
         with col2:
             display_figure(
                 combined_3d_path,
                 caption="3D Prismatic Sources & Observation Surface",
-                missing_label=f"{selected_model}_3d_sources_and_surface.png",
+                missing_label=f"{chosen_model}_3d_sources_and_surface.png",
             )
 
         st.subheader("Prismatic Source Properties")
         sources_df = build_sources_dataframe(source_cfg, survey_params)
-        st.dataframe(sources_df, use_container_width=True, hide_index=True)
+        st.dataframe(sources_df, width="stretch", hide_index=True)
 
     # Tab 3: Raw Metadata
     with tab_metadata:
@@ -300,6 +318,24 @@ def main() -> None:
         with m2:
             st.subheader("`true_source_config.json`")
             st.json(source_cfg)
+
+
+def main() -> None:
+    """Standalone entrypoint for the synthetic experiment setup dashboard."""
+    st.set_page_config(
+        page_title="Gmag Filtros — Experiment Setup",
+        layout="wide",
+        initial_sidebar_state="expanded",
+    )
+
+    current_file = Path(__file__).resolve()
+    try:
+        data_folder = find_data_folder(current_file.parent)
+    except FileNotFoundError as exc:
+        st.error(str(exc))
+        return
+
+    render_experiment_setup(data_folder=data_folder, selected_model=None, embedded=False)
 
 
 if __name__ == "__main__":
